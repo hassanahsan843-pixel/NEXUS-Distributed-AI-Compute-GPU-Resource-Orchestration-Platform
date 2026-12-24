@@ -91,7 +91,7 @@ def judge_memory(text: str, profile: str, running: bool) -> list[tuple[str, str]
     """Input: /proc/loadavg, number of CPUs and /proc/meminfo of Docker's Linux."""
     lines = text.splitlines()
     load, cpus = float(lines[0].split()[0]), int(lines[1])
-    info = {k: int(v.split()[0]) // 1024 for k, v in (x.split(":", 1) for x in lines[2:] if ":" in x)}
+    info = {k: int(v) // 1024 for k, v in re.findall(r"(?m)^(\w+): +(\d+) kB$", text)}
     swap_low = info["SwapTotal"] > 0 and info["SwapFree"] < info["SwapTotal"] * 0.15
     # With full swap nothing can give way, and a start that looks possible can block the whole computer.
     free, need = info["MemAvailable"], 0 if running else NEEDED[profile] + (1500 if swap_low else 0)
@@ -113,7 +113,7 @@ def memory(profile: str, running: bool) -> list[tuple[str, str]]:
     script = "cat /proc/loadavg; nproc; cat /proc/meminfo"
     options = ("--rm", "--network", "none", "--entrypoint", "sh")
     _, out = run("docker", "run", *options, image[0] if image else "", "-c", script, timeout=180)
-    # An image that is downloaded first writes its progress to the output.
+    # If the image is downloaded first, Docker's messages stand before or after the values.
     found = re.search(r"^[\d.]+ [\d.]+ [\d.]+ \d+/\d+ \d+\n.*", out, re.M | re.S)
     return judge_memory(found[0], profile, running) if found else [("warn", "Docker's memory is unknown")]
 

@@ -39,6 +39,13 @@ def test_memory_decision(available: int, swap: int, load: float, profile: str, r
     assert all(state != "FAIL" for state, _ in found) == starts
 
 
+def test_download_messages_do_not_disturb_the_memory_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    noise = "Unable to find image 'postgres:18.7-alpine@sha256:8b91' locally\nDigest: sha256:8b91\nStatus: Downloaded\n"
+    for output in (noise + docker_linux(9000, 4000), docker_linux(9000, 4000) + noise):
+        monkeypatch.setattr(local, "run", lambda *_, output=output, **__: (0, output.strip()))
+        assert local.memory("core", running=False) == [("ok", "9000 MiB available in Docker")]
+
+
 def test_env_is_created_once_and_completed_without_changes(tmp_path: Path) -> None:
     path = tmp_path / ".env"
     local.env(path)
