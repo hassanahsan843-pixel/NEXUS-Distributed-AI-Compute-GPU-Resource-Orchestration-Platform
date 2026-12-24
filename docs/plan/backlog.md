@@ -25,7 +25,7 @@ A spike answers one question with throwaway code. Its result is a short note and
 
 ## Generation 1. Foundation
 
-**Status 2026-12-25:** G1-T01 and G1-T02 are done. The seed data is tested against the schema and is loaded from G1-T04 on. G1-T03 is written, and 14 injected faults were blocked locally; it is done when it has run on GitHub and blocked a faulty pull request (TC-E2E-04).
+**Status 2026-12-25:** G1-T01 and G1-T02 are done. The seed data is tested against the schema and is loaded from G1-T04 on. G1-T03 runs on GitHub: [the correct change is green](https://github.com/hassanahsan843-pixel/NEXUS-Distributed-AI-Compute-GPU-Resource-Orchestration-Platform/actions/runs/51665143414), and in [a deliberately faulty pull request](https://github.com/hassanahsan843-pixel/NEXUS-Distributed-AI-Compute-GPU-Resource-Orchestration-Platform/pull/2) the [six faulty stages were red, each for its planted fault](https://github.com/hassanahsan843-pixel/NEXUS-Distributed-AI-Compute-GPU-Resource-Orchestration-Platform/actions/runs/51665371395). GitHub would still have allowed the merge, because `main` is not protected. G1-T03 and TC-E2E-04 are done when `main` requires the check "CI passed".
 
 | ID | Task | Depends on | Covers | Size | Result |
 |---|---|---|---|---|---|
