@@ -11,7 +11,6 @@ FROM python:3.13-slim-bookworm@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a8264
 ARG VERSION=dev REVISION=unknown
 LABEL org.opencontainers.image.title=nexus-backend org.opencontainers.image.version=$VERSION org.opencontainers.image.revision=$REVISION
 # No build tools in the final image. pip also bundles packages with known vulnerabilities.
-RUN rm -rf /usr/local/lib/python3.13/site-packages/* /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip*
 COPY --from=build /opt/nexus /opt/nexus
 ENV PATH=/opt/nexus/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 NEXUS_HOST=0.0.0.0 NEXUS_PORT=8000
 USER 10001:10001

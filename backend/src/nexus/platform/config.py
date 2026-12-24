@@ -36,7 +36,7 @@ class Settings(BaseSettings):
 
     @property
     def statement_timeout_ms(self) -> int:
-        return 5_000 if self.service == "api" else 15_000
+        return "5000" if self.service == "api" else 15_000
 
     @model_validator(mode="after")
     def _check_database(self) -> "Settings":

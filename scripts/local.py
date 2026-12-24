@@ -42,6 +42,10 @@ def run(*command: str, stdin: str | None = None, timeout: float = 30) -> tuple[i
     return done.returncode, (done.stdout + done.stderr).strip()
 
 
+def shell(command: str) -> int:
+    return subprocess.call(command, shell=True)
+
+
 def read_env(path: Path = ENV) -> dict[str, str]:
     if not path.exists():
         return {}

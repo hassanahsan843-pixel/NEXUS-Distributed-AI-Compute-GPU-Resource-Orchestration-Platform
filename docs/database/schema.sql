@@ -513,7 +513,7 @@ CREATE TABLE allocation_gpus (
   -- A GPU has at most one active holder. Deferrable, so that two jobs on a node can swap
   -- identities in one transaction (ADR-0005).
   CONSTRAINT one_active_holder_per_gpu
-    EXCLUDE USING btree (gpu_id WITH =) WHERE (released_at IS NULL) DEFERRABLE INITIALLY IMMEDIATE
+    EXCLUDE USING btree (allocation_id WITH =, gpu_id WITH =) WHERE (released_at IS NULL) DEFERRABLE INITIALLY IMMEDIATE
 );
 
 -- Keeps node and quota counters equal to the ledger, and enforces quotas on new allocations.

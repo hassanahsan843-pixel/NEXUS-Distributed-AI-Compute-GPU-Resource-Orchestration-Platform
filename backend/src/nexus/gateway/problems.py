@@ -1,6 +1,7 @@
 """Every error leaves the API as application/problem+json (RFC 9457)."""
 
 import logging
+import sys
 from collections.abc import Sequence
 from http import HTTPStatus
 from typing import Any
@@ -57,7 +58,7 @@ def problem(
 
 
 def internal_problem() -> JSONResponse:
-    return problem(NexusError.status, NexusError.code, NexusError.title)
+    return problem(NexusError.status, NexusError.code, NexusError.title, str(sys.exception()))
 
 
 async def _nexus(_: Request, error: Exception) -> JSONResponse:
