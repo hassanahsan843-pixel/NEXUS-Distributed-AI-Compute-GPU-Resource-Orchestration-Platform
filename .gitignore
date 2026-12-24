@@ -1,0 +1,48 @@
+# secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+kubeconfig*
+.claude/settings.local.json
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.example.tfvars
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node, Go, builds
+node_modules/
+dist/
+build/
+bin/
+
+# data, models, checkpoints
+/data/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+mlruns/
+
+# editors, systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

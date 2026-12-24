@@ -1,0 +1,6 @@
+\set g random(0, 7)
+\set r random(1, 5)
+SELECT public.careless_allocate(:g, nextval('public.attempt_no'));
+\if :r = 1
+SELECT public.release_one(:g);
+\endif

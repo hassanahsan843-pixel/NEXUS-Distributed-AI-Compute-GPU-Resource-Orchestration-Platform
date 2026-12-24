@@ -1,0 +1,180 @@
+// NEXUS worker agent protocol, version 1.
+// The node identity always comes from the client certificate, never from a message.
+syntax = "proto3";
+package nexus.worker.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service AgentBootstrap {
+  // Server-authenticated TLS only. Exchanges a single-use token for a certificate.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+}
+
+service AgentControl {
+  // Mutual TLS. The agent opens the stream and keeps it open.
+  rpc Connect(stream AgentMessage) returns (stream ControlMessage);
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+}
+
+message RegisterRequest {
+  string bootstrap_token = 1;
+  bytes certificate_signing_request = 2;
+  Inventory inventory = 3;
+  string agent_version = 4;
+}
+message RegisterResponse {
+  string node_id = 1;
+  bytes certificate_chain = 2;
+  google.protobuf.Timestamp not_after = 3;
+}
+message RenewCertificateRequest { bytes certificate_signing_request = 1; }
+message RenewCertificateResponse {
+  bytes certificate_chain = 1;
+  google.protobuf.Timestamp not_after = 2;
+}
+
+message AgentMessage {
+  // Increases by one per agent process. With session_id it identifies duplicates.
+  uint64 sequence = 1;
+  string session_id = 2;
+  google.protobuf.Timestamp observed_at = 3;  // information only, never used for liveness
+  oneof body {
+    Hello hello = 10;
+    Heartbeat heartbeat = 11;
+    Inventory inventory = 12;
+    ContainerReport container = 13;
+    GpuEvent gpu_event = 14;
+    CommandResult command_result = 15;
+  }
+}
+
+message ControlMessage {
+  uint64 sequence = 1;
+  oneof body {
+    HelloAck hello_ack = 10;
+    Ack ack = 11;                  // highest agent sequence that is durably stored
+    StopContainers stop = 12;      // containers that must not be running
+    Settings settings = 13;
+    RequestInventory request_inventory = 14;
+  }
+}
+
+message Hello {
+  string agent_version = 1;
+  uint32 protocol_version = 2;
+  Inventory inventory = 3;
+  repeated ContainerReport containers = 4;    // everything with a NEXUS label
+}
+message HelloAck {
+  Settings settings = 1;
+  repeated string expected_attempt_ids = 2;   // the agent reports READY only after others are stopped
+}
+message Ack { uint64 up_to_sequence = 1; }
+message RequestInventory {}
+
+message Settings {
+  google.protobuf.Duration heartbeat_interval = 1;
+  google.protobuf.Duration sample_interval = 2;
+  double gpu_temperature_limit_c = 3;
+}
+
+message Inventory {
+  uint64 version = 1;
+  string hostname = 2;
+  string kubernetes_node_name = 3;
+  int64 cpu_total_millis = 4;
+  int64 cpu_allocatable_millis = 5;
+  int64 memory_total_bytes = 6;
+  int64 memory_allocatable_bytes = 7;
+  int64 disk_total_bytes = 8;
+  repeated Gpu gpus = 9;
+  repeated NetworkInterface networks = 10;
+  repeated GpuLink links = 11;
+  map<string, string> labels = 12;
+  bool simulated = 13;
+}
+message Gpu {
+  string uuid = 1;
+  uint32 index = 2;
+  string model = 3;
+  string architecture = 4;
+  int64 memory_total_bytes = 5;
+  string driver_version = 6;
+  string cuda_version = 7;
+}
+message NetworkInterface {
+  string name = 1;
+  string address = 2;
+  optional int64 speed_mbps = 3;
+  bool rdma = 4;
+}
+message GpuLink {
+  uint32 gpu_a = 1;
+  uint32 gpu_b = 2;
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_NVLINK = 1;
+    KIND_SAME_SWITCH = 2;
+    KIND_SAME_CPU = 3;
+    KIND_CROSS_CPU = 4;
+  }
+  Kind kind = 3;
+}
+
+message Heartbeat {
+  uint64 inventory_version = 1;
+  int64 memory_available_bytes = 2;
+  int64 disk_free_bytes = 3;
+  double cpu_utilization_pct = 4;
+  repeated GpuSample gpus = 5;
+  bool containers_reconciled = 6;
+}
+// An unset optional field means "not available on this platform". It never means zero.
+message GpuSample {
+  string uuid = 1;
+  GpuHealth health = 2;
+  optional int64 memory_used_bytes = 3;
+  optional double utilization_pct = 4;
+  optional double temperature_c = 5;
+  optional double power_watts = 6;
+  optional uint64 uncorrectable_ecc_errors = 7;
+}
+enum GpuHealth {
+  GPU_HEALTH_UNSPECIFIED = 0;
+  GPU_HEALTH_HEALTHY = 1;
+  GPU_HEALTH_DEGRADED = 2;
+  GPU_HEALTH_UNHEALTHY = 3;
+  GPU_HEALTH_MISSING = 4;
+}
+message GpuEvent {
+  string uuid = 1;
+  GpuHealth health = 2;
+  string reason = 3;
+}
+
+message ContainerReport {
+  string attempt_id = 1;
+  uint64 fencing_token = 2;
+  uint32 node_rank = 3;
+  string container_id = 4;
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_RUNNING = 1;
+    STATE_EXITED = 2;
+  }
+  State state = 5;
+  repeated string gpu_uuids = 6;   // the devices the container really has
+  optional int32 exit_code = 7;
+  bool out_of_memory_killed = 8;
+}
+message StopContainers {
+  string command_id = 1;
+  repeated string attempt_ids = 2;
+  google.protobuf.Duration grace_period = 3;
+}
+message CommandResult {
+  string command_id = 1;
+  bool success = 2;
+  string error = 3;
+}

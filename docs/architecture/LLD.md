@@ -1,0 +1,333 @@
+# NEXUS Low-Level Technical Design
+
+Read the [HLD](HLD.md) first. Scheduling mathematics are in the [scheduling design](../scheduling/scheduling-design.md); tables are in [schema.sql](../database/schema.sql).
+
+## 1. Repository structure
+
+This follows the blueprint's Part 19, adjusted for the modular monolith. Folders are created when first needed.
+
+```text
+nexus/
+├── backend/
+│   ├── src/nexus/
+│   │   ├── gateway/        middleware: auth, rate limit, tenant, errors
+│   │   ├── identity/  organization/  resource/  job/  queue/
+│   │   ├── scheduler/      live adapter around nexus_sched
+│   │   ├── execution/  training/  checkpoint/  recovery/
+│   │   ├── autoscaler/  intelligence/  monitoring/  billing/
+│   │   ├── platform/       database, outbox, events, storage, config, telemetry
+│   │   └── main_api.py  main_scheduler.py  main_worker.py
+│   └── migrations/         Alembic
+├── scheduler/src/nexus_sched/   pure library
+│   ├── algorithms/  policies/  placement/  optimization/
+│   └── simulator/
+├── worker/src/nexus_agent/      bootstrap, discovery, monitor, health, sim
+├── operator/                    Go: api/v1alpha1, controllers
+├── sdk/src/nexus_sdk/           metrics, checkpoints, launcher
+├── ml/                          datasets, features, training, evaluation, registry
+├── distributed-training/        ddp, fsdp, model-parallel, pipeline, examples
+├── frontend/
+├── contracts/                   openapi.yaml, worker.proto, event schemas
+├── infrastructure/              docker, helm, terraform, monitoring
+├── tests/                       integration, concurrency, distributed, gpu, ml,
+│                                performance, security, chaos, e2e
+├── docs/  scripts/  .github/
+└── docker-compose.yml
+```
+
+Allocation (`allocation/` in the blueprint) lives in `backend/.../scheduler`, because it needs the database and `nexus_sched` must not. Unit tests sit beside each package.
+
+### Rules inside a module
+
+Each module has `router.py` (HTTP only), `service.py` (use cases, the public interface), `domain.py` (rules, no I/O), `repository.py` (SQL) and `schemas.py`. A module may import another module's `service` and nothing else. `import-linter` checks this in CI.
+
+## 2. Unit of work
+
+```python
+async with uow(actor) as tx:              # BEGIN; SET LOCAL nexus.org_id, nexus.user_id
+    job = await jobs.create(tx, spec)     # domain change
+    tx.emit("job.submitted.v1", job)      # row in outbox_events
+    tx.audit("job.submit", job)           # row in audit_logs
+# COMMIT, or everything is rolled back
+```
+
+- No network call is made inside a transaction.
+- Default isolation is READ COMMITTED with explicit row locks.
+- `statement_timeout` is 5 s for the API and 15 s for the scheduler. `lock_timeout` is 2 s.
+- Deadlock and serialization errors are retried up to three times with random delay.
+
+### Lock order
+
+All code takes locks in this order, and by ascending ID within a level. This prevents deadlocks.
+
+`organization quota → team quota → queue quota → job → attempt → nodes → gpus → allocations`
+
+## 3. Job state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> SUBMITTED
+  SUBMITTED --> VALIDATING
+  VALIDATING --> QUEUED
+  VALIDATING --> FAILED
+  QUEUED --> SCHEDULED
+  QUEUED --> FAILED
+  SCHEDULED --> ALLOCATING
+  SCHEDULED --> QUEUED
+  ALLOCATING --> RUNNING
+  ALLOCATING --> QUEUED
+  ALLOCATING --> FAILED
+  RUNNING --> COMPLETED
+  RUNNING --> FAILED
+  RUNNING --> RETRYING
+  RUNNING --> RECOVERING
+  RUNNING --> SUSPENDED
+  RETRYING --> QUEUED
+  RECOVERING --> QUEUED
+  RECOVERING --> FAILED
+  SUSPENDED --> QUEUED
+  COMPLETED --> [*]
+  FAILED --> [*]
+  CANCELLED --> [*]
+```
+
+CANCELLED can be reached from every non-terminal state; those arrows are left out for clarity.
+
+| From | To | Trigger | Guard and action |
+|---|---|---|---|
+| — | SUBMITTED | API request | Idempotency key stored |
+| SUBMITTED | VALIDATING | Validator picks it up | |
+| VALIDATING | QUEUED | All checks pass | Quota is large enough in principle; feature record stored |
+| VALIDATING | FAILED | A check fails | Reason VALIDATION_FAILED with field errors |
+| QUEUED | SCHEDULED | Allocation committed | Attempt created, fencing token + 1, lease of 120 s |
+| QUEUED | FAILED | Waited longer than allowed | QUEUE_TIMEOUT |
+| SCHEDULED | ALLOCATING | NexusJob created | Lease extended to the start limit (10 min) |
+| SCHEDULED | QUEUED | Lease ended or node lost | Allocation released; no retry used |
+| ALLOCATING | RUNNING | All ranks ready | GPU identity reconciled |
+| ALLOCATING | QUEUED | Infrastructure start failure | Pods confirmed gone; node avoided for 10 min |
+| ALLOCATING | FAILED | Permanent start failure | For example, image not found or policy refused |
+| RUNNING | COMPLETED | All ranks exit with 0 | Release; collect artifacts |
+| RUNNING | RETRYING | User-code failure and retries remain | Backoff 30 s × 2ⁿ, at most 15 min, with jitter |
+| RUNNING | RECOVERING | Infrastructure failure | Uses the recovery budget, not the retry budget |
+| RUNNING | FAILED | No retries left, or timeout | |
+| RUNNING | SUSPENDED | Suspend or preemption finished | Checkpoint requested; containers confirmed stopped |
+| RETRYING | QUEUED | Backoff ended | |
+| RECOVERING | QUEUED | Old attempt stopped, checkpoint chosen | Without a checkpoint, starts from the beginning |
+| RECOVERING | FAILED | Recovery budget used up (default 5) | |
+| SUSPENDED | QUEUED | User resumes, or preempted job returns automatically | |
+| any non-terminal | CANCELLED | `cancel_requested_at` is set and nothing is running | Immediate if no containers exist |
+
+The allowed pairs are stored in `job_transitions`, and a trigger refuses all others.
+
+### Failure classes
+
+| Class | Examples | Response |
+|---|---|---|
+| USER_ERROR | Non-zero exit, exception | Retry policy |
+| OOM_GPU | CUDA out of memory reported by the SDK | No automatic retry with equal resources; recommend more memory |
+| OOM_HOST | Container killed for memory | Same |
+| IMAGE_ERROR | Not found, refused by policy | Fail at once |
+| INFRA_ERROR | Node lost, GPU fault, storage unreachable | Recovery |
+| TIMEOUT | Over the time limit | Fail; checkpoints kept |
+| PREEMPTED | Scheduler decision | Suspended, then queued |
+
+If the same failure signature (class, exit code, first stack frame) occurs three times in a row, the job fails and is put on the dead-letter list, even if retries remain.
+
+## 4. Allocation protocol
+
+This is the most important transaction in the system.
+
+```text
+commit_placement(job, plan):            # plan = [(node, cpu, mem, gpu_ids)], one entry per node
+  BEGIN
+  SELECT quota rows FOR UPDATE          # organization, team, queue
+  SELECT job FOR UPDATE                 # must be QUEUED, not cancelled, version unchanged
+  SELECT nodes FOR UPDATE ORDER BY id   # must be READY and not cordoned, with enough free capacity
+  SELECT gpus FOR UPDATE ORDER BY id    # must be HEALTHY, matching, without active allocation
+  if any check fails: ROLLBACK, return CONFLICT(reason)
+  INSERT job_attempts (attempt_no + 1, fencing_token + 1)
+  INSERT allocations (RESERVED, lease_expires_at)
+  INSERT allocation_gpus                # exclusion constraint is the last barrier
+  UPDATE nodes, quotas                  # check constraints are the last barrier
+  UPDATE jobs SET state = SCHEDULED
+  INSERT job_events, outbox_events, scheduling_decisions
+  COMMIT
+```
+
+- A gang uses one transaction, so it is all or nothing.
+- On CONFLICT the scheduler drops the plan, refreshes the snapshot and tries again in the next cycle.
+- If the connection fails during COMMIT, the result is unknown. The scheduler reads the attempt by its unique ID before doing anything else.
+
+### Allocation states
+
+`RESERVED → ACTIVE → RELEASING → RELEASED`, or `RESERVED → RELEASED` when a lease ends.
+
+Release requires proof that the containers are stopped: a confirmation from the operator, or fencing of the node. For a LOST node, the allocation is released with the reason NODE_LOST. That is safe because the node cannot receive work until its agent has reconnected, stopped every container the control plane does not expect, and reported its inventory.
+
+### Reconciliation (every 30 s)
+
+| Ledger | Cluster | Action |
+|---|---|---|
+| Active | Running | Compare GPU UUIDs and correct the ledger |
+| Active | Missing | Classify as infrastructure failure, recover |
+| Released | Running | Stop the container, open a CRITICAL incident |
+| Reserved, lease ended | Not started | Release, queue again |
+| Unknown | Running with a NEXUS label | Stop after 2 min |
+
+## 5. Scheduler loop
+
+```text
+while leader:
+  wait for notification or 5 s
+  snapshot = read nodes, GPUs, active allocations, queued jobs, usage, policy
+  for job in ordered(snapshot, policy), at most max_jobs_per_cycle (200):
+     plan = nexus_sched.place(snapshot, job)
+     if plan: commit; on success apply to snapshot; on conflict refresh
+     else: record the reason; perhaps reserve and allow backfill
+```
+
+Decisions for a job that is still waiting are stored only when the reason changes or every 5 minutes. This keeps the table small.
+
+The leader holds a session advisory lock on its own direct connection. If that connection fails, it stops at once. Standbys try every 5 s.
+
+## 6. Queues and admission
+
+Admission happens in two steps. At submission, limits on *counts* are checked: queued jobs per queue, team and organization. At allocation, limits on *resources in use* are checked. A job larger than its quota could ever allow is refused at validation.
+
+| Limit reached | Response |
+|---|---|
+| Rate limit | 429 `RATE_LIMITED` with `Retry-After` |
+| Queue full | 429 `QUEUE_FULL` with `Retry-After` |
+| Quota in use | Accepted; waits with the reason QUOTA_EXCEEDED |
+| Request larger than quota | 422 `EXCEEDS_QUOTA` |
+| No existing node could ever run it | 422 `UNSATISFIABLE`, unless autoscaling offers a matching node type |
+
+## 7. Execution operator
+
+```yaml
+apiVersion: nexus.dev/v1alpha1
+kind: NexusJob
+metadata:
+  name: nxj-0197f0c2-a3            # job ID prefix and attempt number
+  namespace: nexus-org-7f3a        # one namespace per organization
+spec:
+  jobId: 0197f0c2-7a10-7c3e-9b51-0a4f6e2d1c33
+  attemptId: 0197f0c5-11d2-7b90-8c12-5b7a9e3f2d10
+  fencingToken: 3
+  desiredState: Running            # Running or Stopped
+  image: registry.example/train@sha256:<digest>
+  command: ["python", "train.py"]
+  ranksPerNode: 2
+  placement:
+    - node: worker-1
+      nodeRank: 0
+      cpuMillis: 8000
+      memoryBytes: 34359738368
+      gpus: ["GPU-aaa", "GPU-bbb"]
+    - node: worker-2
+      nodeRank: 1
+      cpuMillis: 8000
+      memoryBytes: 34359738368
+      gpus: ["GPU-ccc", "GPU-ddd"]
+  terminationGraceSeconds: 60
+  activeDeadlineSeconds: 86400
+status:
+  phase: Running                   # Pending, Starting, Running, Succeeded, Failed, Stopped
+  observedGeneration: 1
+  nodes:
+    - node: worker-1
+      podName: nxj-0197f0c2-a3-0
+      state: Running
+      exitCode: null
+  conditions: []
+```
+
+**Pod model.** One pod per node, running `torchrun` with one process per GPU. A headless service gives node rank 0 a stable name for rendezvous. Pods use `restartPolicy: Never`; NEXUS, not Kubernetes, decides about retries.
+
+**Reconcile rules**
+
+1. Names derive from job and attempt, so creating again finds the existing object.
+2. If any pod fails, the whole gang is stopped and `Failed` is reported with the first cause.
+3. If not all pods are ready within the start limit, the gang is stopped and `Failed(StartTimeout)` is reported.
+4. For `desiredState: Stopped`, send SIGTERM, wait for the grace period, then delete. `Stopped` is reported only when no pod remains.
+5. A finalizer prevents removal of the resource while pods exist.
+6. The operator holds no NEXUS database credentials.
+
+**Simulated GPUs at T2.** The agent patches the node with the extended resource `nexus.dev/sim-gpu`. Assigned IDs are passed to the container as a variable.
+
+## 8. Worker agent
+
+| Item | Default |
+|---|---|
+| Heartbeat | every 5 s, with inventory version, free RAM, disk and GPU samples |
+| SUSPECT / LOST | after 15 s / 45 s without a heartbeat, by the server's clock |
+| Full inventory | on connect and when hardware changes |
+| Reconnect | exponential backoff 1–30 s with full jitter |
+| Buffer when disconnected | 10,000 messages or 20 MiB; oldest metrics are dropped first, status messages never |
+| Certificate | valid 24 h, renewed after 16 h |
+
+If heartbeats stop for more than half of all nodes within one minute, the control plane assumes a fault on its own side. It suspends LOST transitions and raises an alert, since mass recovery would make things worse.
+
+A node returns to READY only after: certificate valid → inventory received → unexpected containers stopped → health checks passed.
+
+**GPU health.** A GPU becomes UNHEALTHY on failed NVML queries, critical driver errors, uncorrectable ECC errors (where available) or a temperature above the limit. It is then excluded. Running jobs are recovered only if they fail or the device disappears.
+
+## 9. SDK in the workload container
+
+```python
+from nexus_sdk import run
+
+ctx = run.init()                          # rank, world size, data and restore paths
+state = ctx.checkpoint.restore(model, optimizer, scheduler, sampler)
+for step, batch in enumerate(loader, start=state.step):
+    loss = train_step(batch)
+    ctx.log(step, loss=loss, lr=lr, samples=len(batch))
+    if ctx.checkpoint.due(step):          # same answer on every rank
+        ctx.checkpoint.save(step)
+    if ctx.should_stop():                 # suspend, preempt or cancel
+        ctx.checkpoint.save(step, wait=True)
+        break
+```
+
+The SDK authenticates with an attempt token: signed, limited to one attempt, valid until the attempt closes, and carrying the fencing token. Jobs that do not use the SDK still run; they have no training metrics or managed checkpoints.
+
+## 10. Checkpoint commit
+
+1. Rank 0 asks for a checkpoint intent; the control plane creates a row in state UPLOADING and returns signed upload URLs.
+2. All ranks agree on the step and take a copy of their state in host memory. Training continues.
+3. Each rank uploads its shard and reports size and SHA-256.
+4. Rank 0 uploads `manifest.json` and asks for the commit.
+5. The control plane checks that the attempt is current, the number of shards equals the expected number, every shard has the same step, and object sizes match. It sets COMMITTED.
+6. A background task reads the shards back and compares checksums, then sets `verified_at`.
+
+Restore uses the newest COMMITTED checkpoint and verifies checksums while loading. If one is corrupt, it is marked CORRUPT and the previous one is used. Host memory needed for step 2 is included in the job's RAM check: a warning is given if RAM is less than twice the size of the model state.
+
+## 11. Timers in the worker process
+
+Each timer claims rows with `FOR UPDATE SKIP LOCKED`, so several replicas can run.
+
+| Timer | Interval |
+|---|---|
+| Node liveness | 5 s |
+| Lease expiry | 10 s |
+| Retry backoff, queue timeout, run timeout | 10 s |
+| Reconciliation | 30 s |
+| Outbox relay | on notification, or 1 s |
+| Stall detection | 60 s |
+| Autoscaler | 30 s |
+| Usage metering | 5 min |
+| Retention, orphan cleanup, partition creation | daily |
+
+## 12. Algorithms and data structures
+
+| Need | Structure | Cost |
+|---|---|---|
+| Order of waiting jobs | Heap per queue, keyed by effective priority | O(log n) |
+| Nodes that may fit | Nodes grouped by GPU model, then sorted by free GPU count | Skips most nodes |
+| GPU topology | Weighted graph per node; choose the subset with the highest total link weight | All subsets for ≤ 8 GPUs (at most 70 for 4 of 8) |
+| Backfill | Timeline of future releases, sorted by time | O(r) per check |
+| Preemption | Victims sorted by priority, then lost work; greedy choice, then removal of unnecessary victims | O(v log v) |
+
+## 13. Configuration and feature flags
+
+All defaults named in this document are settings with a documented range. Flags that can be switched without a release: `backfill`, `preemption`, `ml_assist`, `autoscaler_apply`, `kafka_relay`. Turning one off returns to the simpler behaviour of an earlier generation.

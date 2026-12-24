@@ -1,0 +1,159 @@
+# NEXUS API Guide
+
+The contract is [openapi.yaml](openapi.yaml) (121 operations). This guide explains the rules that apply to all of them. Worker messages are in [worker.proto](worker.proto), events in [events.md](events.md).
+
+During implementation, FastAPI generates its own OpenAPI document. CI compares it with the contract and fails on any difference that was not agreed.
+
+## 1. Conventions
+
+| Topic | Rule |
+|---|---|
+| Base path | `/api/v1`. A breaking change needs `/api/v2`. Adding optional fields does not |
+| Format | JSON. Job submission also accepts YAML |
+| Identifiers | UUIDv7 |
+| Time | RFC 3339 in UTC |
+| Units | CPU in thousandths of a core, memory in bytes, money in millionths of the currency unit. A job specification uses readable values such as `32Gi` |
+| Organization | Taken from the access token or API key. A user in several organizations chooses one when requesting a token. Super Admins may set `X-Org-Id`; this is audited |
+| Lists | `limit` and `cursor`. A page has `items` and `next_cursor`. No total count, because it is expensive |
+| Changes | `If-Match` with the ETag for queues and quotas. A mismatch returns 409 |
+| Repeatable requests | `Idempotency-Key` on creation; required when submitting a job. The same key with a different body returns 409 `IDEMPOTENCY_MISMATCH`. Keys last 24 hours |
+| Tracing | `traceparent` is accepted. Each response has `X-Trace-Id` |
+
+## 2. Authentication
+
+| Caller | Method |
+|---|---|
+| Console | Access token (10 min) in memory; refresh token in an HttpOnly, Secure, SameSite=Strict cookie, replaced at each use |
+| Scripts, CLI | `X-API-Key`, limited by scopes; never more than the rights of the owner |
+| Workload | Attempt token, valid only for `/workload/*` and one attempt |
+| Agent | Client certificate, gRPC only |
+
+If an old refresh token is used again, the whole session is revoked, because the token may have been stolen.
+
+## 3. Permission matrix
+
+O = whole organization, T = own teams, S = own objects only, – = not permitted. A Super Admin has every permission in all organizations.
+
+| Permission | Org Admin | Team Manager | ML Engineer | Viewer |
+|---|---|---|---|---|
+| org:read | O | O | O | O |
+| org:update, team:create, quota:manage | O | – | – | – |
+| team:update, member:manage | O | T | – | – |
+| apikey:manage | O | S | S | S |
+| secret:manage | O | T | – | – |
+| audit:read, budget:manage | O | – | – | – |
+| node:read, metrics:read | O | O | O | O |
+| job:create | O | T | T | – |
+| job:read, log:read | O | T | T | T |
+| job:control | O | T | S | – |
+| queue:read | O | O | O | O |
+| queue:manage | O | T | – | – |
+| policy:read, intelligence:read | O | O | O | O |
+| dataset:read, model:read, checkpoint:read | O | T | T | T |
+| dataset:write, model:write, checkpoint:manage | O | T | T | – |
+| model:promote | O | T | – | – |
+| incident:read | O | T | T | T |
+| incident:manage | O | T | – | – |
+| cost:read | O | T | S | – |
+| org:create, node:manage, policy:manage, intelligence:manage, cost:manage, platform:manage | – | – | – | – |
+
+A viewer at organization level reads the whole organization. An Organization Admin can change team and queue quotas within the organization's own limit; only a Super Admin can change that limit.
+
+Nodes are shared, so members can see hardware and whether it is in use. They cannot see which organization uses it. An object of another organization returns 404, not 403, so that its existence is not revealed.
+
+## 4. Errors
+
+Errors follow RFC 9457 (`application/problem+json`):
+
+```json
+{
+  "type": "https://nexus.example/errors/EXCEEDS_QUOTA",
+  "title": "The request is larger than the team's quota",
+  "status": 422,
+  "code": "EXCEEDS_QUOTA",
+  "detail": "8 GPUs were requested. The limit of team vision is 4.",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "errors": [{ "field": "resources.gpu", "code": "EXCEEDS_QUOTA", "message": "At most 4" }]
+}
+```
+
+| Status | Codes |
+|---|---|
+| 400 | `MALFORMED_REQUEST`, `INVALID_CURSOR` |
+| 401 | `NOT_AUTHENTICATED`, `TOKEN_EXPIRED`, `INVALID_CREDENTIALS` |
+| 403 | `NOT_PERMITTED`, `SCOPE_MISSING`, `STALE_ATTEMPT` |
+| 404 | `NOT_FOUND` |
+| 409 | `IDEMPOTENCY_MISMATCH`, `REQUEST_IN_PROGRESS`, `VERSION_CONFLICT`, `INVALID_STATE`, `NAME_TAKEN`, `CHECKPOINT_IN_USE`, `NODE_NOT_EMPTY` |
+| 422 | `VALIDATION_FAILED`, `EXCEEDS_QUOTA`, `UNSATISFIABLE`, `PRIORITY_NOT_ALLOWED`, `IMAGE_NOT_ALLOWED`, `IMAGE_REJECTED`, `CHECKPOINT_INCOMPLETE`, `GATE_NOT_PASSED`, `BUDGET_EXCEEDED` |
+| 429 | `RATE_LIMITED`, `QUEUE_FULL` |
+| 503 | `NOT_READY`, `DEPENDENCY_UNAVAILABLE` |
+
+`status` and `code` are stable. `title` and `detail` are written for people and may change. Internal details never appear.
+
+## 5. Rate limits
+
+| Scope | Default |
+|---|---|
+| Login, per account and per address | 10 per minute |
+| Reads, per user or key | 600 per minute |
+| Changes, per user or key | 120 per minute |
+| Job submission, per organization | 300 per minute, bursts of 100 |
+| Training metrics, per attempt | 60 requests per minute, at most 500 points each |
+
+Demo and load tests use their own configured limits and state them in the report.
+
+## 6. Submitting a job
+
+The blueprint's example, completed with the fields it needs to run:
+
+```yaml
+name: image-classifier
+type: TRAINING
+queue: default
+resources:            # per node
+  cpu: 8
+  memory: 32Gi
+  gpu: 2
+  gpu_memory: 16Gi    # minimum for each GPU
+execution:
+  framework: pytorch
+  image: registry.example/vision/train:1.4
+  command: [python, train.py]
+data:
+  dataset: cifar10@3
+distributed:
+  nodes: 1
+  strategy: DDP
+scheduling:
+  priority: HIGH
+recovery:
+  retries: 3
+  checkpointing: true
+```
+
+Differences from the illustration in the blueprint: values are at the top level, not under `job:`; types and priorities are in capitals; `command` is a list, which avoids shell injection; an image is required.
+
+### Validation rules
+
+1. Schema and units are correct.
+2. The caller may submit to the team and queue, and the priority is within the queue's ceiling.
+3. The image is from an allowed registry, resolves to a digest and has passed its scan (from generation 3).
+4. The dataset version exists and belongs to the team.
+5. The request is within the quota limits.
+6. At least one node, or a node type the autoscaler may add, could run the job when empty.
+7. `strategy` agrees with the number of GPUs: DDP and FSDP need at least two processes.
+8. `nccl` needs GPUs. `auto` selects `nccl` with GPUs and `gloo` without.
+9. `preemptible: true` needs `checkpointing: true`, or an explicit note that losing progress is accepted.
+10. `gpu_memory: auto` works from generation 7. Before that it is refused.
+
+## 7. WebSocket
+
+`GET /api/v1/ws?ticket=<ticket>`. The ticket is used instead of a token so that no lasting credential appears in a URL.
+
+```json
+{ "op": "subscribe", "topics": ["job:0197f0c1-...", "cluster"] }
+{ "topic": "job:0197f0c1-...", "type": "changed", "entity": "job", "id": "0197f0c1-...", "version": 7 }
+{ "topic": "run:0197f0d3-...", "type": "metrics", "points": [{ "name": "loss", "step": 1200, "value": 0.412 }] }
+```
+
+Topics: `cluster`, `node:{id}`, `job:{id}`, `queue:{id}`, `run:{id}`, `logs:{job_id}`, `incidents`. Permission is checked when subscribing and again every 60 seconds. A slow client is disconnected when 1,000 messages wait for it; it then reconnects and refetches.

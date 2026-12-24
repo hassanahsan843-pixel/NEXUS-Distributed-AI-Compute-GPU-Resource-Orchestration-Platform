@@ -1,0 +1,131 @@
+# NEXUS Deployment Guide
+
+> **Status:** this guide defines how installation has to work. The commands exist once their generation is delivered. Each generation ends with someone following the guide from a clean clone.
+
+## 1. Requirements
+
+| Tool | Version found on the reference machine, 2026-12-24 | Needed from |
+|---|---|---|
+| Docker Desktop (WSL2) | 29.9.2 | Gen 0 |
+| Git | 2.56 | Gen 0 |
+| uv, with Python 3.13 | 0.13.7; Python 3.13.18 | Gen 0 |
+| Node.js | 26.13 | Gen 1 |
+| Task (`go-task`) | to install | Gen 0 |
+| kind, kubectl, Helm | 0.33, 1.36, 4.3 | Gen 3 |
+| Go | 1.27 | Gen 3 |
+| k6 | 2.4 | Gen 2 |
+| Terraform | 1.17 | Gen 4 |
+| Trivy, Semgrep | in containers | Gen 1 |
+
+Hardware: 6 cores, 16 GB for Docker, 40 GB free disk. The NVIDIA GPU is optional; without it, T3 tests are skipped and reported as skipped.
+
+Python on this machine defaults to 3.15. `uv` selects 3.13 from `.python-version`, so the default does not matter.
+
+## 2. Local start (T1)
+
+```powershell
+git clone <repository> nexus
+```
+```powershell
+task doctor
+```
+```powershell
+task up
+```
+
+`doctor` checks tools, free memory, free ports and the GPU. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. Then open http://localhost:41000. The administrator's email and first password are printed once and must be changed at first login.
+
+| Command | Effect |
+|---|---|
+| `task up PROFILE=observe` | Adds events, storage and monitoring |
+| `task sim NODES=20` | Starts simulated agents with the reference profile |
+| `task test` | Unit tests |
+| `task test:integration` | Tests with real services in containers |
+| `task down` | Stops everything, keeps data |
+| `task reset` | Deletes NEXUS's own volumes after confirmation |
+
+All containers, networks and volumes carry the project name `nexus`. No command touches other projects.
+
+## 3. Local Kubernetes (T2)
+
+```powershell
+task kind:up
+```
+```powershell
+task deploy ENV=kind
+```
+```powershell
+task smoke ENV=kind
+```
+
+This creates a cluster named `nexus`, loads images, installs the Helm chart, joins three agents and runs a test job. Other kind clusters on the machine are not touched: each command names the context `kind-nexus` explicitly.
+
+## 4. Local GPU (T3)
+
+```powershell
+task gpu:check
+```
+```powershell
+task gpu:train
+```
+
+`check` reads the GPU from a container and prints which metrics are available. `train` runs reference workload W2.
+
+## 5. GPU environment (T4)
+
+1. Choose the provider (OD-1), set a budget alert there, and create a key with minimal rights.
+2. Provide the credentials as environment variables. Never write them to a file in the repository.
+3. `task t4:plan`, and read the plan and the hourly price.
+4. `task t4:up`, which creates machines and k3s, GPU Operator, NEXUS.
+5. `task t4:test SESSION=1`.
+6. `task t4:collect`, which copies results with a manifest.
+7. `task t4:down`. Then check in the provider's console that nothing is left.
+
+## 6. Configuration
+
+| Variable | Meaning | Secret |
+|---|---|---|
+| `NEXUS_DATABASE_URL`, `NEXUS_DATABASE_DIRECT_URL` | API role; direct system role for scheduler and worker | Yes |
+| `NEXUS_REDIS_URL` | Redis | Yes |
+| `NEXUS_KAFKA_BROKERS` | Empty: events stay within the process | No |
+| `NEXUS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | Object storage | Keys |
+| `NEXUS_JWT_PRIVATE_KEY_FILE` | Signing key | Yes |
+| `NEXUS_MASTER_KEY_FILE` | Wraps the keys of stored secrets | Yes |
+| `NEXUS_AGENT_CA_FILE`, `_KEY_FILE` | Issues agent certificates | Key |
+| `NEXUS_PUBLIC_URL` | Address of the console | No |
+
+The process stops at start with a clear message if a required value is missing or a default secret is used outside `local`. In Kubernetes these are Secrets, or an external secret store.
+
+## 7. Upgrade and rollback
+
+`task deploy ENV=<env> VERSION=<version>` runs the migration, updates, runs the smoke test, and rolls back if it fails. To roll back by hand: `task rollback ENV=<env>`. The previous version works with the current database schema by rule NFR-MNT-03. Take a backup before each upgrade.
+
+## 8. Backup and restore
+
+| Data | Method | Interval |
+|---|---|---|
+| PostgreSQL | Base backup and WAL archive to a separate bucket | Daily; WAL at most every 5 min |
+| Object storage | Copy of committed checkpoints and models | Daily |
+| Keys (master key, CA, JWT) | Offline copy, separate from the data backup | At change |
+| Redis, Kafka, metrics | None; not needed for recovery | — |
+
+**Restore**
+
+1. Stop api, scheduler, worker and operator.
+2. Restore PostgreSQL to the chosen time. Restore object storage.
+3. Start the worker in reconciliation-only mode. It lists containers without allocation, and allocations without container.
+4. Check the list, then allow it to correct the differences.
+5. Start scheduler, then api. Run the smoke test.
+
+Without step 3, containers that started after the backup would be unknown, and their GPUs could be given out twice. The drill in generation 8 measures data loss and duration against NFR-REL-07.
+
+## 9. Common problems
+
+| Problem | Cause, solution |
+|---|---|
+| Port in use | `task doctor` names the program; change the port in `.env` |
+| Containers stop with code 137 | Not enough memory; stop other projects or use a smaller profile |
+| GPU not visible | `nvidia-smi` in Windows first, then `task gpu:check`; update the driver or WSL |
+| Node stays REGISTERING | Certificate or time problem: see the agent log |
+| Job stays QUEUED | Open the job: the reason is stated for each node |
+| Paths such as `C:/Program Files/Git/...` in an error | Git Bash rewrote a container path; set `MSYS_NO_PATHCONV=1` or use PowerShell |
