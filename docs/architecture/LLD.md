@@ -124,7 +124,7 @@ The allowed pairs are stored in `job_transitions`, and a trigger refuses all oth
 | Class | Examples | Response |
 |---|---|---|
 | USER_ERROR | Non-zero exit, exception | Retry policy |
-| OOM_GPU | CUDA out of memory reported by the SDK | No automatic retry with equal resources; recommend more memory |
+| OOM_GPU | CUDA out of memory reported by the SDK. The SDK sets a memory limit at the start, because WSL2 otherwise moves the excess to RAM ([S-01](spike-results.md#pytorch-and-memory-beyond-the-card)) | No automatic retry with equal resources; recommend more memory |
 | OOM_HOST | Container killed for memory | Same |
 | IMAGE_ERROR | Not found, refused by policy | Fail at once |
 | INFRA_ERROR | Node lost, GPU fault, storage unreachable | Recovery |

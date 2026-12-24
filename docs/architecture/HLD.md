@@ -209,7 +209,7 @@ The environments in blueprint Part 16 map as follows: Local = T1; Development = 
 
 | Risk | Response |
 |---|---|
-| GPU access from kind on WSL2 may not work; NVIDIA's device plugin does not officially support WSL2 | Spike S-02 in generation 0. Fallback: a small `DockerExecutor` for T3, with Kubernetes GPU execution proven at T4 |
+| GPU access from kind on WSL2 works ([S-02](spike-results.md#s-02-gpu-in-kubernetes)), but NVIDIA does not officially support it, so an update can break it | The spike script is the regression check. Fallback: a small `DockerExecutor` for T3 |
 | Kubelet assigns a different GPU from the ledger | [ADR-0005](adr/ADR-0005-gpu-identity.md) |
 | Simulator differs from reality | Calibrate with measured start-up times, and report the difference |
 | Too much scope for the available people | Generations deliver working software; L3 is cut first |

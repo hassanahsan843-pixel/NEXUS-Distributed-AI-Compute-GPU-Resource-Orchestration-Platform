@@ -1,0 +1,18 @@
+# A workload pod under the security baseline of the threat model, asking for one GPU.
+apiVersion: v1
+kind: Pod
+metadata: { name: NAME, namespace: gpu-test }
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: c
+      image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+      imagePullPolicy: Never
+      command: [python, /t/s02_cuda_check.py]
+      env: [{ name: EXPECT_UUID, value: "UUID" }]
+      securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+      resources: { limits: { nvidia.com/gpu: "COUNT" } }
+      volumeMounts: [{ name: t, mountPath: /t }]
+  volumes: [{ name: t, configMap: { name: t } }]

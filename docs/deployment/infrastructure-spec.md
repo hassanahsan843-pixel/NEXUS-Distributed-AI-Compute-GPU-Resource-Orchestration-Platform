@@ -20,12 +20,13 @@ Docker has 15.2 GiB, shared with other projects. Memory limits are therefore par
 | `core` | PostgreSQL 1.0, Redis 0.13, api 0.5, scheduler 0.4, worker 0.4, console 0.06, simulated agents 0.5 | 3.0 | 3.0 |
 | `events` | Kafka 1.0 | 1.0 | 4.0 |
 | `storage` | SeaweedFS 0.5 | 0.5 | 4.5 |
-| `observe` | Prometheus 0.5, Grafana 0.3, Loki 0.3, Tempo 0.3, Alloy 0.1 | 1.5 | 6.0 |
-| kind | Four nodes, without workloads | about 3.5 | 9.5 |
+| `observe` | Prometheus 0.4, Grafana 0.4, Loki 0.3, Tempo 0.3, Alloy 0.1 | 1.5 | 6.0 |
+| kind | Four nodes, without workloads. Measured idle: 0.9, with file cache 1.6 | 2.0 | 8.0 |
 
-- `core` to `observe` fit the 6 GiB limit (NFR-POR-01).
-- With kind and a training container, everything needs about 12 to 13 GiB. Other projects must then be stopped; `task doctor` checks free memory and says so.
-- The kind figure is an estimate until measured in generation 0.
+- `core` to `observe` fit the 6 GiB limit (NFR-POR-01). Measured without load on 2026-12-25: the limits of the eleven services that exist add up to 5.33 GiB, and they used 1.1 GiB. Console, simulated agents and Alloy are still missing.
+- With kind and a training container, everything needs about 11 GiB. Other projects must then be stopped; `task doctor` checks free memory, swap and load, and says so.
+- Each kind node reports the memory and CPUs of the whole machine. The kind configuration must reserve the difference (`system-reserved`), or the scheduler sees four times the real capacity.
+- All profiles together have not been measured yet ([S-04](../architecture/spike-results.md#s-04-memory)).
 
 ### Ports
 
@@ -81,8 +82,8 @@ Kubernetes gives RBAC by namespace, and `nexus-org-*` is not a pattern it knows.
 
 | Tier | Setup |
 |---|---|
-| T3, container | Docker Desktop with the NVIDIA runtime. **Checked 2026-12-24:** `--gpus all` works; UUID, memory, utilization, temperature and power can be read; the query for processes returned no rows while idle |
-| T3, kind | Not checked. Spike S-02. WSL2 is not officially supported by the device plugin |
+| T3, container | Docker Desktop with the NVIDIA runtime. **Checked 2026-12-24:** `--gpus all` works; UUID, memory, utilization, temperature and power can be read; the query for processes gives no usable result ([S-01](../architecture/spike-results.md#s-01-gpu-telemetry)) |
+| T3, kind | **Checked 2026-12-24:** works with device plugin 0.20.2 when `/usr/lib/wsl` and `nvidia-cdi-hook` are mounted into the worker ([S-02](../architecture/spike-results.md#s-02-gpu-in-kubernetes)). Not officially supported by NVIDIA |
 | T4 | Ubuntu LTS, NVIDIA driver, container toolkit, k3s, GPU Operator with device plugin and DCGM exporter; DRA driver for exact binding in generation 6 |
 
 Driver, CUDA and PyTorch versions are recorded together as one tested set. The local driver is 580.92 and reports CUDA 13.0.
@@ -97,11 +98,13 @@ Driver, CUDA and PyTorch versions are recorded together as one tested set. The l
 | 2. Unit | pytest (backend, scheduler, agent, SDK), Vitest, `go test -race` | Yes |
 | 3. Contract | OpenAPI and protobuf compatibility, event schemas, migrations up and down, schema guarantees, document check | Yes |
 | 4. Integration | PostgreSQL, Redis, Kafka, S3 in containers; concurrency tests | Yes |
-| 5. Security | Semgrep, Trivy (packages, images, configuration), dependency licences | Critical and high findings |
+| 5. Security | Semgrep, Trivy (packages, images, configuration), dependency licences | High and critical findings for which a fix exists; licences rated high or critical |
 | 6. Build | Images, SBOM | Yes |
 | 7. Cluster | kind, Helm install, end-to-end tests with Playwright | Yes, from Gen 3 |
 
 Goal: stages 1 to 3 finish within 5 minutes, all within 20.
+
+Each stage is a task in `Taskfile.yml`, and `.github/workflows/ci.yml` only calls these tasks, so every stage also runs locally. Branch protection has to require one check, "CI passed". Tools for the frontend, Go, migrations and event schemas join with the first code that needs them. Comparison with the previous API version starts with `v0.1.0`; before that the contract may change freely.
 
 ### Later
 

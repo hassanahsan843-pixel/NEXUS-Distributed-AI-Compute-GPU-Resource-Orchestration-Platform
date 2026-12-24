@@ -4,7 +4,7 @@ Distributed AI compute and GPU resource orchestration platform.
 
 NEXUS manages GPU and CPU nodes, schedules AI workloads with its own scheduling engine, runs them on Kubernetes, coordinates distributed PyTorch training, recovers from failures through checkpoints, and learns from past workloads.
 
-**Status: design phase.** The documentation is a draft for approval. There is no platform code yet, and no NEXUS performance figure has been measured.
+**Status: generation 1 has begun.** The three backend processes start, report their health and stop cleanly; they have no functions yet. The documentation is a draft for approval, and no NEXUS performance figure has been measured. The riskiest assumptions about GPU, Kubernetes and storage were tested first: see the [spike results](docs/architecture/spike-results.md).
 
 ## Start here
 

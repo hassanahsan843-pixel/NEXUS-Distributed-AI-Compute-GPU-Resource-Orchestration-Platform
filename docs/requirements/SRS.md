@@ -347,7 +347,7 @@ These were checked on the development machine on 2026-12-24.
 | Constraint | Consequence |
 |---|---|
 | One NVIDIA RTX A2000 Laptop GPU with 4 GB | Real training uses small models. Multi-GPU results require rented hardware. |
-| Windows 11, Docker Desktop on WSL2 | GPU memory, utilization, temperature and power can be queried in a container. The per-process query returned no rows on an idle GPU. NVIDIA lists some NVML queries as unsupported on WSL2, so DCGM is validated only on native Linux. |
+| Windows 11, Docker Desktop on WSL2 | GPU memory, utilization, temperature and power can be queried in a container. Usage per process, ECC and Xid errors cannot. GPU allocations larger than the card do not fail but move to RAM, so the SDK must set a limit. DCGM is therefore validated only on native Linux. Details: [spike results](../architecture/spike-results.md). |
 | Docker has 15.2 GiB; other projects' containers were using about 9.8 GiB | NEXUS needs its own memory profiles, and other stacks must be stopped for full tests |
 | Ports 3000, 5432, 6379, 8000 and 8080 are used by other projects | NEXUS uses the 41000–41999 range |
 | NCCL needs exclusive use of a GPU per process | Two ranks on the one local GPU cannot validate NCCL. Gloo is used locally for correctness only. |

@@ -4313,6 +4313,9 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /healthz:
+    servers:
+    - url: http://localhost:41001
+      description: Local, without the /api/v1 prefix
     get:
       tags:
       - Health
@@ -4331,6 +4334,9 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
   /readyz:
+    servers:
+    - url: http://localhost:41001
+      description: Local, without the /api/v1 prefix
     get:
       tags:
       - Health

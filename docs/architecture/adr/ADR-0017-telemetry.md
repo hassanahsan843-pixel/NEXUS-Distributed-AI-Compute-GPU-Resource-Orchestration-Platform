@@ -18,4 +18,4 @@ DCGM everywhere: not dependable on the development machine. Promtail: unsupporte
 
 ## Consequences
 
-Dashboards must handle missing values. Training metrics go to PostgreSQL through the SDK, because run and step labels would overload Prometheus.
+Dashboards must handle missing values. On WSL2, NVML gives no usable values per process ([S-01](../spike-results.md#s-01-gpu-telemetry)), so the agent assigns GPU usage to a job through the allocation ledger on every platform. Training metrics go to PostgreSQL through the SDK, because run and step labels would overload Prometheus.

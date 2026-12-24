@@ -1,0 +1,15 @@
+# Spikes S-02, S-03, S-04. worker 1 gets the WSL2 GPU driver files.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: nexus-spike
+networking: { apiServerAddress: 127.0.0.1, apiServerPort: 41643 }
+nodes:
+  - role: control-plane
+  - role: worker
+    labels: { nexus.dev/gpu: "true" }
+    extraMounts:
+      - { hostPath: /usr/lib/wsl, containerPath: /usr/lib/wsl, readOnly: true }
+      # the plugin's CDI spec calls this helper; Docker Desktop's VM already contains it
+      - { hostPath: /usr/bin/nvidia-cdi-hook, containerPath: /usr/bin/nvidia-cdi-hook, readOnly: true }
+  - role: worker
+  - role: worker
