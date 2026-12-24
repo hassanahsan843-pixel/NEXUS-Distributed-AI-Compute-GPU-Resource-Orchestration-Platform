@@ -1,0 +1,152 @@
+# Local platform (T1). Start it with `task up`, which creates .env first.
+# Profiles add up: core (always) < events < storage < observe. Limits: infrastructure specification, section 2.
+name: nexus
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+
+x-backend: &backend
+  <<: *common
+  image: nexus-backend:dev
+  pull_policy: never   # built by `task build`, once for all three processes
+  read_only: true
+  cap_drop: [ALL]
+  init: true
+  stop_grace_period: 25s
+  depends_on:
+    postgres: { condition: service_healthy }
+
+services:
+  postgres:
+    <<: *common
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: nexus_owner
+      POSTGRES_DB: nexus
+      POSTGRES_PASSWORD: ${NEXUS_POSTGRES_PASSWORD:?run "task env"}
+    command: [postgres, -c, shared_buffers=256MB]
+    volumes: ["postgres:/var/lib/postgresql"]
+    ports: ["127.0.0.1:${NEXUS_POSTGRES_PORT:-41432}:5432"]
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1, -U, nexus_owner], interval: 3s, timeout: 3s, retries: 20 }
+    mem_limit: 1g
+
+  redis:   # disposable (ADR-0020): no volume, nothing written to disk
+    <<: *common
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    environment: { REDISCLI_AUTH: "${NEXUS_REDIS_PASSWORD:?run \"task env\"}" }
+    command: [sh, -c, 'exec redis-server --requirepass "$$REDISCLI_AUTH" --save "" --appendonly no --maxmemory 100mb --maxmemory-policy volatile-ttl']
+    read_only: true
+    ports: ["127.0.0.1:${NEXUS_REDIS_PORT:-41379}:6379"]
+    healthcheck: { test: [CMD-SHELL, "redis-cli ping | grep -q PONG"], interval: 5s, timeout: 3s, retries: 10 }
+    mem_limit: 134m
+
+  # Until G1-T04 creates nexus_api and nexus_system, all processes use the owner role. There are no tables yet.
+  api:
+    <<: *backend
+    environment:
+      NEXUS_ENVIRONMENT: local
+      NEXUS_DATABASE_URL: &database postgresql+asyncpg://nexus_owner:${NEXUS_POSTGRES_PASSWORD:?}@postgres:5432/nexus
+    ports: ["127.0.0.1:${NEXUS_API_PORT:-41001}:8000"]
+    mem_limit: 512m
+
+  scheduler:
+    <<: *backend
+    command: [python, -m, nexus.main_scheduler]
+    environment: { NEXUS_ENVIRONMENT: local, NEXUS_DATABASE_DIRECT_URL: *database }
+    mem_limit: 410m
+
+  worker:
+    <<: *backend
+    command: [python, -m, nexus.main_worker]
+    environment: { NEXUS_ENVIRONMENT: local, NEXUS_DATABASE_DIRECT_URL: *database }
+    mem_limit: 410m
+
+  kafka:
+    <<: *common
+    profiles: [events, storage, observe]
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    environment:
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://localhost:9093,HOST://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,HOST://127.0.0.1:${NEXUS_KAFKA_PORT:-41092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    volumes: ["kafka:/var/lib/kafka/data"]
+    ports: ["127.0.0.1:${NEXUS_KAFKA_PORT:-41092}:9094"]
+    healthcheck: { test: [CMD, nc, -z, 127.0.0.1, "9092"], interval: 5s, timeout: 3s, retries: 24 }
+    mem_limit: 1g
+
+  s3:
+    <<: *common
+    profiles: [storage, observe]
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    environment:
+      AWS_ACCESS_KEY_ID: ${NEXUS_S3_ACCESS_KEY:?run "task env"}
+      AWS_SECRET_ACCESS_KEY: ${NEXUS_S3_SECRET_KEY:?run "task env"}
+    command: [server, -dir=/data, -s3, -master.volumeSizeLimitMB=1024]
+    volumes: ["s3:/data"]
+    ports: ["127.0.0.1:${NEXUS_S3_PORT:-41333}:8333"]
+    healthcheck: { test: [CMD, nc, -z, 127.0.0.1, "8333"], interval: 5s, timeout: 3s, retries: 24 }
+    mem_limit: 512m
+
+  # Alloy (log collection) is added with the logs in G3-T13.
+  prometheus:
+    <<: *common
+    profiles: [observe]
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d, --storage.tsdb.retention.size=2GB]
+    volumes: ["./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "prometheus:/prometheus"]
+    ports: ["127.0.0.1:${NEXUS_PROMETHEUS_PORT:-41090}:9090"]
+    healthcheck: { test: [CMD, wget, -qO-, "http://127.0.0.1:9090/-/ready"], interval: 5s, timeout: 3s, retries: 24 }
+    mem_limit: 410m
+
+  loki:   # the image has no shell, so it cannot check itself; Prometheus watches it
+    <<: *common
+    profiles: [observe]
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    command: [-config.file=/etc/loki/local-config.yaml, -reporting.enabled=false]
+    volumes: ["loki:/loki"]
+    mem_limit: 307m
+
+  tempo:
+    <<: *common
+    profiles: [observe]
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
+    command: [-config.file=/etc/tempo.yaml]
+    volumes: ["./infrastructure/monitoring/tempo.yaml:/etc/tempo.yaml:ro", "tempo:/var/tempo"]
+    mem_limit: 307m
+
+  grafana:
+    <<: *common
+    profiles: [observe]
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${NEXUS_GRAFANA_PASSWORD:?run "task env"}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes: ["./infrastructure/monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro", "grafana:/var/lib/grafana"]
+    ports: ["127.0.0.1:${NEXUS_GRAFANA_PORT:-41030}:3000"]
+    healthcheck: { test: [CMD, wget, -qO-, "http://127.0.0.1:3000/api/health"], interval: 5s, timeout: 3s, retries: 36 }
+    mem_limit: 410m
+
+volumes:
+  postgres:
+  kafka:
+  s3:
+  prometheus:
+  loki:
+  tempo:
+  grafana:

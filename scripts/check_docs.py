@@ -3,6 +3,7 @@
 Usage: python scripts/check_docs.py [--check]     (--check: fail if the matrix is out of date)
 Needs PyYAML.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -58,7 +59,7 @@ unique([r[0] for r in rows(plan, "TC-")], "test")
 tasks = {r[0]: {"deps": expand(r[2]), "covers": expand(r[3]), "gen": int(r[0][1])} for r in rows(backlog, r"G\d-T")}
 unique([r[0] for r in rows(backlog, r"G\d-T")], "task")
 
-for key, r in req.items():      # the master plan promises that Level 1 is complete after generation 5
+for key, r in req.items():  # the master plan promises that Level 1 is complete after generation 5
     need(r["level"] != "L1" or r["gen"] <= 5, f"{key} is Level 1 but arrives in generation {r['gen']}")
 for kind, group in (("test", tests), ("task", tasks)):
     for key, item in group.items():
@@ -67,12 +68,21 @@ for kind, group in (("test", tests), ("task", tasks)):
 for key, r in req.items():
     r["tests"] = [t for t, v in tests.items() if key in v["covers"]]
     r["tasks"] = [t for t, v in tasks.items() if key in v["covers"]]
-    need(any(tests[t]["gen"] == r["gen"] for t in r["tests"]), f"{key} (gen {r['gen']}) has no test in its generation: {r['tests']}")
-    need(any(tasks[t]["gen"] == r["gen"] for t in r["tasks"]), f"{key} (gen {r['gen']}) has no task in its generation: {r['tasks']}")
+    need(
+        any(tests[t]["gen"] == r["gen"] for t in r["tests"]),
+        f"{key} (gen {r['gen']}) has no test in its generation: {r['tests']}",
+    )
+    need(
+        any(tasks[t]["gen"] == r["gen"] for t in r["tasks"]),
+        f"{key} (gen {r['gen']}) has no task in its generation: {r['tasks']}",
+    )
 for key, t in tests.items():
     for c in t["covers"]:
         if c in req:
-            need(t["gen"] >= req[c]["gen"], f"{key} (gen {t['gen']}) tests {c} before it exists (gen {req[c]['gen']})")
+            need(
+                t["gen"] >= req[c]["gen"],
+                f"{key} (gen {t['gen']}) tests {c} before it exists (gen {req[c]['gen']})",
+            )
 
 # ---- task graph: known, no later generation, no cycle, exit reaches everything
 for key, t in tasks.items():
@@ -96,6 +106,7 @@ for g in range(1, 9):
     own = sorted(k for k, v in tasks.items() if v["gen"] == g)
     missing = set(own) - reach(own[-1])
     need(not missing, f"exit {own[-1]} does not depend on {sorted(missing)}")
+
 
 # ---- links, anchors, references
 def slug(h: str) -> str:
@@ -121,7 +132,12 @@ for f in files:
             continue
         need(dest.exists(), f"{f.name}: broken link {target}")
         if anchor and dest.exists():
-            heads = [slug(h) for h in re.findall(r"^#+ (.+)$", re.sub(r"```.*?```", "", dest.read_text(encoding="utf-8"), flags=re.S), re.M)]
+            heads = [
+                slug(h)
+                for h in re.findall(
+                    r"^#+ (.+)$", re.sub(r"```.*?```", "", dest.read_text(encoding="utf-8"), flags=re.S), re.M
+                )
+            ]
             need(anchor in heads, f"{f.name}: broken anchor {target}")
     if f.name != "traceability.md":
         for i in expand(text):
@@ -133,7 +149,10 @@ for f in files:
     for line in text.splitlines():
         if line.startswith("|"):
             n = len(re.findall(r"(?<!\\)\|", re.sub(r"\$[^$]*\$|`[^`]*`", "", line)))
-            need(not width or n == width, f"{f.name}: table row has {n - 1} columns, expected {width - 1}: {line[:70]}")
+            need(
+                not width or n == width,
+                f"{f.name}: table row has {n - 1} columns, expected {width - 1}: {line[:70]}",
+            )
             width = width or n
         else:
             width = 0
@@ -149,12 +168,25 @@ def sql_enum(name: str) -> set[str]:
     return set(re.findall(r"'(\w+)'", re.search(rf"CREATE TYPE {name} AS ENUM \((.*?)\);", sql, re.S)[1]))
 
 
-for name, model in (("job_state", "JobState"), ("job_type", "JobType"), ("priority_class", "Priority"),
-                    ("node_state", "NodeState"), ("failure_class", "FailureClass"), ("quota_scope", "QuotaScope")):
+for name, model in (
+    ("job_state", "JobState"),
+    ("job_type", "JobType"),
+    ("priority_class", "Priority"),
+    ("node_state", "NodeState"),
+    ("failure_class", "FailureClass"),
+    ("quota_scope", "QuotaScope"),
+):
     need(sql_enum(name) == set(schemas[model]["enum"]), f"enum {name} differs between schema and API")
-for name, model, field in (("gpu_health", "Gpu", "health"), ("allocation_state", "Allocation", "state"),
-                           ("attempt_state", "JobAttempt", "state"), ("checkpoint_state", "Checkpoint", "state")):
-    need(sql_enum(name) == set(schemas[model]["properties"][field]["enum"]), f"enum {name} differs between schema and API")
+for name, model, field in (
+    ("gpu_health", "Gpu", "health"),
+    ("allocation_state", "Allocation", "state"),
+    ("attempt_state", "JobAttempt", "state"),
+    ("checkpoint_state", "Checkpoint", "state"),
+):
+    need(
+        sql_enum(name) == set(schemas[model]["properties"][field]["enum"]),
+        f"enum {name} differs between schema and API",
+    )
 
 block = re.search(r"INSERT INTO job_transitions VALUES(.*?);", sql, re.S)[1]
 in_sql = set(re.findall(r"\('(\w+)','(\w+)'\)", block))
@@ -164,36 +196,91 @@ no_cancel = {t for t in in_sql if t[1] != "CANCELLED"}
 need(no_cancel == in_diagram, f"transitions: schema and diagram differ: {no_cancel ^ in_diagram}")
 need(no_cancel == in_table, f"transitions: schema and table differ: {no_cancel ^ in_table}")
 final = {"COMPLETED", "FAILED", "CANCELLED"}
-need({t[0] for t in in_sql if t[1] == "CANCELLED"} == sql_enum("job_state") - final, "cancel must be possible in all open states")
+need(
+    {t[0] for t in in_sql if t[1] == "CANCELLED"} == sql_enum("job_state") - final,
+    "cancel must be possible in all open states",
+)
 
 tables = set(re.findall(r"^CREATE TABLE (\w+)", sql, re.M))
-by_gen = set(re.findall(r"\b[a-z]+(?:_[a-z]+)*\b", re.search(r"## 2\. Tables by generation(.*?)## 3", read("database/ERD.md"), re.S)[1]))
+by_gen = set(
+    re.findall(
+        r"\b[a-z]+(?:_[a-z]+)*\b",
+        re.search(r"## 2\. Tables by generation(.*?)## 3", read("database/ERD.md"), re.S)[1],
+    )
+)
 need(tables <= by_gen, f"tables without a generation: {tables - by_gen}")
-for t in "users organizations teams roles nodes gpus jobs job_attempts queues allocations checkpoints models training_runs quotas scheduling_decisions audit_logs".split():
+for t in [
+    "users",
+    "organizations",
+    "teams",
+    "roles",
+    "nodes",
+    "gpus",
+    "jobs",
+    "job_attempts",
+    "queues",
+    "allocations",
+    "checkpoints",
+    "models",
+    "training_runs",
+    "quotas",
+    "scheduling_decisions",
+    "audit_logs",
+]:
     need(t in tables, f"blueprint table missing: {t}")
 
-ops = {(m, p): o for p, item in api["paths"].items() for m, o in item.items()}
-for m, p in (("post", "/jobs"), ("get", "/jobs"), ("get", "/jobs/{job_id}"), ("post", "/jobs/{job_id}/cancel"),
-             ("post", "/jobs/{job_id}/retry"), ("get", "/nodes"), ("get", "/gpus"), ("get", "/queues"),
-             ("get", "/metrics/cluster"), ("get", "/checkpoints"), ("get", "/models"), ("get", "/organizations")):
+ops = {(m, p): o for p, item in api["paths"].items() for m, o in item.items() if m != "servers"}
+for m, p in (
+    ("post", "/jobs"),
+    ("get", "/jobs"),
+    ("get", "/jobs/{job_id}"),
+    ("post", "/jobs/{job_id}/cancel"),
+    ("post", "/jobs/{job_id}/retry"),
+    ("get", "/nodes"),
+    ("get", "/gpus"),
+    ("get", "/queues"),
+    ("get", "/metrics/cluster"),
+    ("get", "/checkpoints"),
+    ("get", "/models"),
+    ("get", "/organizations"),
+):
     need((m, p) in ops, f"blueprint endpoint missing: {m} {p}")
-matrix = set(re.findall(r"\b[a-z]+:[a-z]+\b", guide[guide.index("## 3. Permission"):guide.index("## 4. Errors")]))
+matrix = set(re.findall(r"\b[a-z]+:[a-z]+\b", guide[guide.index("## 3. Permission") : guide.index("## 4. Errors")]))
 used = {o["x-permission"] for o in ops.values()} - {"public", "self", "attempt"}
 need(used == matrix, f"permissions differ between API and guide: {used ^ matrix}")
-need(f"({len(ops)} operations)" in guide, f"API guide states a wrong number of operations, there are {len(ops)}")
-need(f"{len(tables)} tables" in read("database/ERD.md"), f"ERD states a wrong number of tables, there are {len(tables)}")
-need(f"{len(tasks)} tasks" in read("plan/master-plan.md"), f"master plan states a wrong number of tasks, there are {len(tasks)}")
+need(
+    f"({len(ops)} operations)" in guide,
+    f"API guide states a wrong number of operations, there are {len(ops)}",
+)
+need(
+    f"{len(tables)} tables" in read("database/ERD.md"),
+    f"ERD states a wrong number of tables, there are {len(tables)}",
+)
+need(
+    f"{len(tasks)} tasks" in read("plan/master-plan.md"),
+    f"master plan states a wrong number of tasks, there are {len(tasks)}",
+)
 
 threats = read("security/threat-model.md")
 for t in re.findall(r"TC-SEC-(\d\d), (\d\d)", threats):
     need(all(f"TC-SEC-{x}" in tests for x in t), f"threat model: unknown tests {t}")
 
 # ---- traceability matrix
-out = ["# Requirements traceability", "", "Generated by `scripts/check_docs.py`. Do not edit.", "",
-       f"{len(req)} requirements, {len(tests)} test cases, {len(tasks)} tasks. "
-       "Every requirement has at least one task and one test in the generation that delivers it.", "",
-       "| Requirement | Text | Level | Gen | Tasks | Tests |", "|---|---|---|---|---|---|"]
-out += [f"| {k} | {r['text']} | {r['level']} | {r['gen']} | {', '.join(r['tasks'])} | {', '.join(r['tests'])} |" for k, r in req.items()]
+out = [
+    "# Requirements traceability",
+    "",
+    "Generated by `scripts/check_docs.py`. Do not edit.",
+    "",
+    f"{len(req)} requirements, {len(tests)} test cases, {len(tasks)} tasks. "
+    "Every requirement has at least one task and one test in the generation that delivers it.",
+    "",
+    "| Requirement | Text | Level | Gen | Tasks | Tests |",
+    "|---|---|---|---|---|---|",
+]
+out += [
+    f"| {k} | {r['text']} | {r['level']} | {r['gen']} | {', '.join(r['tasks'])} | {', '.join(r['tests'])} |"
+    for k, r in req.items()
+]
 target = DOCS / "requirements/traceability.md"
 content = "\n".join(out) + "\n"
 if "--check" in sys.argv:
@@ -201,8 +288,10 @@ if "--check" in sys.argv:
 elif not errors:
     target.write_text(content, encoding="utf-8", newline="\n")
 
-print(f"{len(files)} files, {links} links, {len(req)} requirements, {len(tests)} tests, {len(tasks)} tasks, "
-      f"{len(ops)} operations, {len(tables)} tables")
+print(
+    f"{len(files)} files, {links} links, {len(req)} requirements, {len(tests)} tests, {len(tasks)} tasks, "
+    f"{len(ops)} operations, {len(tables)} tables"
+)
 if errors:
     print(f"\n{len(errors)} problems:")
     print("\n".join(f"- {e}" for e in errors))
