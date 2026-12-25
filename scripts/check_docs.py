@@ -92,13 +92,19 @@ for key, t in tasks.items():
             need(tasks[d]["gen"] <= t["gen"], f"task {key} depends on later {d}")
 
 
+known: dict[str, set[str]] = {}  # without it, the same paths are followed millions of times
+
+
 def reach(start: str, path: tuple = ()) -> set[str]:
+    if start in known:
+        return known[start]
     if start in path:
         errors.append("dependency cycle: " + " -> ".join((*path, start)))
         return set()
     out = {start}
     for d in tasks.get(start, {"deps": []})["deps"]:
         out |= reach(d, (*path, start))
+    known[start] = out
     return out
 
 

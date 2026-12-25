@@ -100,6 +100,8 @@ erDiagram
 | 7 | predictor_versions, predictions |
 | 8 | cost_rates, usage_records, budgets |
 
+Migration `0001` delivers generation 1. `role_permissions` stays empty until G1-T07.
+
 ## 3. How the required concepts are used
 
 | Concept | Where and why |
@@ -112,10 +114,10 @@ erDiagram
 | Transactions | Placement, admission, state change with event and audit |
 | Optimistic concurrency | `version` in jobs, queues and quotas; returned as ETag, required in `If-Match` |
 | Pessimistic locks | Allocation only, in the fixed order given in the [LLD](../architecture/LLD.md#lock-order) |
-| Row-level security | Every tenant table; closed when no tenant is set |
+| Row-level security | Every tenant table; closed when no tenant is set. No role may use a partition directly, because the policies would not apply |
 | Partitioning | By month: decisions, training metrics, usage, audit |
 | Connection pooling | SQLAlchemy pool per process, at most 60 connections in total. PgBouncer in transaction mode only if replicas make it necessary; the scheduler always connects directly |
-| Migrations | Alembic, in expand, migrate, contract steps, so that the previous release keeps working |
+| Migrations | Alembic, in expand, migrate, contract steps, so that the previous release keeps working. A test compares the result with `schema.sql` |
 
 ## 4. Protection against double allocation
 

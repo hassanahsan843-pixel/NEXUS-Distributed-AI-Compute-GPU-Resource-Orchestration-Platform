@@ -33,7 +33,7 @@ task doctor
 task up
 ```
 
-`doctor` checks tools, free memory, swap, load, free ports and the GPU. `up` runs it first and does not start if something would fail. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. Migrations come with G1-T04; until then the seed data is skipped. Then open http://localhost:41000. The administrator's email and first password are printed once and must be changed at first login.
+`doctor` checks tools, free memory, swap, load, free ports and the GPU. `up` runs it first and does not start if something would fail. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. The example people cannot log in yet (G1-T06). Then open http://localhost:41000. The administrator's email and first password are printed once and must be changed at first login.
 
 | Command | Effect |
 |---|---|
@@ -42,6 +42,7 @@ task up
 | `task sim NODES=20` (G1-T11) | Starts simulated agents with the reference profile |
 | `task test` | Unit tests |
 | `task check` | Everything a change must pass before a commit |
+| `task test:database` | Migrations up and down, roles and tenant isolation, in a temporary PostgreSQL |
 | `task test:integration PROFILE=events` | Tests the running platform as a separate project |
 | `task down` | Stops everything, keeps data |
 | `task reset` | Deletes NEXUS's own volumes after confirmation |
@@ -88,6 +89,8 @@ task gpu:train
 | Variable | Meaning | Secret |
 |---|---|---|
 | `NEXUS_DATABASE_URL`, `NEXUS_DATABASE_DIRECT_URL` | API role; direct system role for scheduler and worker | Yes |
+| `NEXUS_DATABASE_OWNER_URL` | Owner of the tables; only for the migration, never for a running process | Yes |
+| `NEXUS_DATABASE_API_PASSWORD`, `NEXUS_DATABASE_SYSTEM_PASSWORD` | The migration gives them to the roles `nexus_api` and `nexus_system` | Yes |
 | `NEXUS_REDIS_URL` | Redis | Yes |
 | `NEXUS_KAFKA_BROKERS` | Empty: events stay within the process | No |
 | `NEXUS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | Object storage | Keys |

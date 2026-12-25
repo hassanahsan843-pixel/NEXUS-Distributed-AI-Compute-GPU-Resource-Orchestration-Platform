@@ -15,7 +15,7 @@ x-backend: &backend
   init: true
   stop_grace_period: 25s
   depends_on:
-    postgres: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
 
 services:
   postgres:
@@ -41,25 +41,42 @@ services:
     healthcheck: { test: [CMD-SHELL, "redis-cli ping | grep -q PONG"], interval: 5s, timeout: 3s, retries: 10 }
     mem_limit: 134m
 
-  # Until G1-T04 creates nexus_api and nexus_system, all processes use the owner role. There are no tables yet.
+  # Runs once before the others: creates or updates the tables and gives the two roles their passwords.
+  # Only this container knows the owner of the tables.
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: [python, -m, nexus.main_migrate]
+    healthcheck: { disable: true }
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      NEXUS_ENVIRONMENT: local
+      NEXUS_DATABASE_OWNER_URL: postgresql+asyncpg://nexus_owner:${NEXUS_POSTGRES_PASSWORD:?}@postgres:5432/nexus
+      NEXUS_DATABASE_API_PASSWORD: ${NEXUS_DATABASE_API_PASSWORD:?run "task env"}
+      NEXUS_DATABASE_SYSTEM_PASSWORD: ${NEXUS_DATABASE_SYSTEM_PASSWORD:?run "task env"}
+    mem_limit: 256m
+
   api:
     <<: *backend
     environment:
       NEXUS_ENVIRONMENT: local
-      NEXUS_DATABASE_URL: &database postgresql+asyncpg://nexus_owner:${NEXUS_POSTGRES_PASSWORD:?}@postgres:5432/nexus
+      NEXUS_DATABASE_URL: postgresql+asyncpg://nexus_api:${NEXUS_DATABASE_API_PASSWORD:?}@postgres:5432/nexus
     ports: ["127.0.0.1:${NEXUS_API_PORT:-41001}:8000"]
     mem_limit: 512m
 
   scheduler:
     <<: *backend
     command: [python, -m, nexus.main_scheduler]
-    environment: { NEXUS_ENVIRONMENT: local, NEXUS_DATABASE_DIRECT_URL: *database }
+    environment:
+      NEXUS_ENVIRONMENT: local
+      NEXUS_DATABASE_DIRECT_URL: &system postgresql+asyncpg://nexus_system:${NEXUS_DATABASE_SYSTEM_PASSWORD:?}@postgres:5432/nexus
     mem_limit: 410m
 
   worker:
     <<: *backend
     command: [python, -m, nexus.main_worker]
-    environment: { NEXUS_ENVIRONMENT: local, NEXUS_DATABASE_DIRECT_URL: *database }
+    environment: { NEXUS_ENVIRONMENT: local, NEXUS_DATABASE_DIRECT_URL: *system }
     mem_limit: 410m
 
   kafka:

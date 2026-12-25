@@ -142,6 +142,18 @@ COMMIT;
 RESET ROLE;
 SELECT pg_temp.must_fail('owner cannot change audit log', $$UPDATE nexus.audit_logs SET action='x'$$, 'append-only');
 
+-- partitions: policies do not apply when a partition is queried directly
+SELECT pg_temp.must_be('partitions with direct access', (SELECT count(*) FROM pg_class c, unnest(ARRAY['nexus_api','nexus_system']) r
+  WHERE c.relnamespace = 'nexus'::regnamespace AND c.relispartition AND c.relkind = 'r'
+    AND has_table_privilege(r, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')), 0::bigint);
+SET ROLE nexus_system;
+SELECT nexus.ensure_month_partition('audit_logs', '2099-01-01');
+SELECT pg_temp.must_fail('partition only of partitioned tables', $$SELECT nexus.ensure_month_partition('jobs', '2099-01-01')$$, 'not a partitioned table');
+SET ROLE nexus_api;
+SELECT pg_temp.must_fail('API role cannot create partitions', $$SELECT nexus.ensure_month_partition('audit_logs', '2099-02-01')$$, 'permission denied');
+SELECT pg_temp.must_fail('new partition is closed', 'SELECT FROM nexus.audit_logs_209901', 'permission denied');
+RESET ROLE;
+
 -- every table with org_id has row-level security
 SELECT pg_temp.must_be('tables with org_id but without RLS', (SELECT coalesce(string_agg(c.relname, ', '), 'none')
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

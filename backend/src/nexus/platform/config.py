@@ -7,7 +7,14 @@ from urllib.parse import unquote, urlsplit
 from pydantic import Field, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-Service = Literal["api", "scheduler", "worker"]
+Service = Literal["api", "scheduler", "worker", "migrate"]
+# Every process gets only the database role it needs: API role, system role, owner of the tables.
+DATABASE: dict[str, str] = {
+    "api": "database_url",
+    "scheduler": "database_direct_url",
+    "worker": "database_direct_url",
+    "migrate": "database_owner_url",
+}
 WEAK_PASSWORDS = {"", "nexus", "postgres", "password", "changeme", "change-me", "secret", "admin"}
 
 
@@ -22,6 +29,9 @@ class Settings(BaseSettings):
     port: int = Field(default=8000, ge=1, le=65535)
     database_url: SecretStr | None = None
     database_direct_url: SecretStr | None = None
+    database_owner_url: SecretStr | None = None
+    database_api_password: SecretStr | None = None  # migrate gives these to the two roles
+    database_system_password: SecretStr | None = None
     database_pool_size: int = Field(default=5, ge=1, le=20)
     readiness_timeout_seconds: float = Field(default=2, gt=0, le=10)
     loop_stale_seconds: float = Field(default=60, ge=1, le=600)
@@ -29,8 +39,7 @@ class Settings(BaseSettings):
 
     @property
     def database(self) -> SecretStr:
-        """The API uses the role limited by row-level security; the other processes use the system role."""
-        url = self.database_url if self.service == "api" else self.database_direct_url
+        url: SecretStr | None = getattr(self, DATABASE[self.service])
         assert url is not None  # noqa: S101  guaranteed by the validator
         return url
 
@@ -40,8 +49,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_database(self) -> "Settings":
-        name = "NEXUS_DATABASE_URL" if self.service == "api" else "NEXUS_DATABASE_DIRECT_URL"
-        secret = self.database_url if self.service == "api" else self.database_direct_url
+        field = DATABASE[self.service]
+        name, secret = f"NEXUS_{field.upper()}", getattr(self, field)
         if secret is None:
             raise ValueError(f"{name} is required for the {self.service} process")
         try:
@@ -54,6 +63,10 @@ class Settings(BaseSettings):
             raise ValueError(f"{name} must look like postgresql+asyncpg://user:password@host:5432/database")
         if self.environment != "local" and unquote(url.password or "").lower() in WEAK_PASSWORDS:
             raise ValueError(f"{name} has no password or a default one; only 'local' allows that")
+        for field in ("database_api_password", "database_system_password"):
+            password: SecretStr | None = getattr(self, field)
+            if password is not None and password.get_secret_value().lower() in WEAK_PASSWORDS:
+                raise ValueError(f"NEXUS_{field.upper()} is empty or a default password")
         return self
 
 

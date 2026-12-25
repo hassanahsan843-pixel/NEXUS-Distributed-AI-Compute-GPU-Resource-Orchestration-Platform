@@ -15,7 +15,8 @@
 | Command | Checks |
 |---|---|
 | `python scripts/check_docs.py` | Links, IDs, dependencies, and that every requirement has a task and a test in the right generation. Rebuilds the traceability matrix |
-| `task check` | Stages 1 to 3 of CI: format, lint, types, module boundaries, unit tests, contracts, documents |
+| `task check` | Stages 1 to 3 of CI: format, lint, types, module boundaries, unit tests, contracts, documents, database |
+| `task test:database` | Migrations, database roles, isolation of the tenants |
 | `task test:integration` | The running platform: start, seed data, loss of the database, clean stop, log format |
 | `task security` | Code, packages, configuration, image, licences |
 | `bash docs/database/verify.sh` | The schema's guarantees, in a throwaway PostgreSQL container |

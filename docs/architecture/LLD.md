@@ -15,9 +15,9 @@ nexus/
 │   │   ├── scheduler/      live adapter around nexus_sched
 │   │   ├── execution/  training/  checkpoint/  recovery/
 │   │   ├── autoscaler/  intelligence/  monitoring/  billing/
-│   │   ├── platform/       database, outbox, events, storage, config, telemetry
-│   │   └── main_api.py  main_scheduler.py  main_worker.py
-│   └── migrations/         Alembic
+│   │   ├── platform/       database, migrations (Alembic, in SQL), outbox, events, storage, config, telemetry
+│   │   └── main_api.py  main_scheduler.py  main_worker.py  main_migrate.py
+│   └── tests/              unit tests; tests/database needs PostgreSQL
 ├── scheduler/src/nexus_sched/   pure library
 │   ├── algorithms/  policies/  placement/  optimization/
 │   └── simulator/
@@ -35,7 +35,7 @@ nexus/
 └── docker-compose.yml
 ```
 
-Allocation (`allocation/` in the blueprint) lives in `backend/.../scheduler`, because it needs the database and `nexus_sched` must not. Unit tests sit beside each package.
+Allocation (`allocation/` in the blueprint) lives in `backend/.../scheduler`, because it needs the database and `nexus_sched` must not. Migrations are part of the package, because the image that runs a version also brings its schema.
 
 ### Rules inside a module
 

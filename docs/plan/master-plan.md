@@ -151,5 +151,5 @@ Each demo has a script, a reset command and a recording as reserve.
 
 1. Read the SRS, especially section 10, and the 22 decision records.
 2. Answer OD-1 to OD-5. Defaults apply where there is no answer.
-3. Finish generation 0. The [spike results](../architecture/spike-results.md) are recorded; open are the combined memory test of S-04, the approval of the documents (G0-T01), and the licence and branch protection (G0-T02).
-4. Continue generation 1: G1-T04 is next. G1-T01 to G1-T03 are done.
+3. Finish generation 0. The [spike results](../architecture/spike-results.md) are recorded; open are the combined memory test of S-04, the approval of the documents (G0-T01), and the licence (G0-T02).
+4. Continue generation 1: G1-T05 is next. G1-T01 to G1-T04 are done.

@@ -72,6 +72,7 @@ def main(profile: str) -> int:
             return out
 
         try:
+            local.run(*compose, "down", "--volumes", "--timeout", "5", timeout=120)  # left by an interrupted run
             begin = time.monotonic()
             up = [*compose, "up", "-d", "--wait", "--wait-timeout", "240", "--quiet-pull"]
             if subprocess.run(up, cwd=local.ROOT, capture_output=True).returncode:
@@ -131,29 +132,42 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         lambda: "127.0.0.1:" in ports and not re.search(r"0\.0\.0\.0|\[::\]", ports),
     )
 
+    psql = ("exec", "-T", "postgres", "psql", "-U", "nexus_owner", "-d", "nexus", "-qAt", "-v", "ON_ERROR_STOP=1")
+
+    def roles() -> bool:
+        """Every process connects with its own role, never with the owner of the tables."""
+        ask = "import urllib.request as r; print(r.urlopen('http://127.0.0.1:8000/readyz').status)"
+        for service in ("api", "scheduler", "worker"):
+            dc("exec", "-T", service, "python", "-c", ask)
+        used = "SELECT DISTINCT application_name || '=' || usename FROM pg_stat_activity"
+        return set(dc(*psql, "-c", used + " WHERE application_name LIKE 'nexus-%'").split()) == {
+            "nexus-api=nexus_api",
+            "nexus-scheduler=nexus_system",
+            "nexus-worker=nexus_system",
+        }
+
+    check("processes use the limited database roles", roles)
+
     def seeded() -> bool:
-        """Until migrations exist (G1-T04), the seed is tested against the designed schema in a separate database."""
-        psql = ("exec", "-T", "postgres", "psql", "-U", "nexus_owner", "-qAt", "-v", "ON_ERROR_STOP=1", "-d")
-        dc(*psql, "nexus", "-c", "CREATE DATABASE seed_test")
-        dc(
-            *psql,
-            "seed_test",
-            "-f",
-            "-",
-            stdin=(local.ROOT / "docs/database/schema.sql").read_text(encoding="utf-8"),
-        )
         sql = (local.ROOT / "infrastructure/seed/local.sql").read_text(encoding="utf-8")
         tables = ("organizations", "teams", "users", "memberships", "queues")
         count = "SELECT " + ", ".join(f"(SELECT count(*) FROM nexus.{t})" for t in tables)
         results = []
         for _ in range(2):
-            dc(*psql, "seed_test", "-f", "-", stdin=sql)
-            results.append(dc(*psql, "seed_test", "-c", count))
+            dc(*psql, "-f", "-", stdin=sql)
+            results.append(dc(*psql, "-c", count))
         if results != ["2|3|7|6|3"] * 2:
             raise AssertionError(results)
         return True
 
-    check("seed data fits the schema and can be loaded twice", seeded)
+    check("seed data can be loaded twice", seeded)
+    check(
+        "migrating again changes nothing",
+        lambda: (
+            '"schema_version": "0001"' in dc("run", "--rm", "migrate")
+            and dc(*psql, "-c", "SELECT count(*) FROM nexus.organizations") == "2"
+        ),
+    )
 
 
 def kafka(dc: Callable[..., str]) -> bool:
