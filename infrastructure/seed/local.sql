@@ -34,4 +34,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO queues (org_id, team_id, name)
 SELECT org_id, id, name FROM teams
 ON CONFLICT DO NOTHING;
+
+INSERT INTO node_pools (name, provider) VALUES ('local', 'MANUAL'), ('reference', 'SIMULATED')
+ON CONFLICT DO NOTHING;
 COMMIT;

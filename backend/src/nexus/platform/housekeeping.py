@@ -33,6 +33,11 @@ EXPIRED = {
         "SELECT ctid FROM nexus.api_keys WHERE least(expires_at, revoked_at) < now() - interval '30 days'"
         " LIMIT :batch FOR UPDATE SKIP LOCKED))"
     ),
+    "bootstrap_tokens": text(
+        "DELETE FROM nexus.bootstrap_tokens WHERE ctid = ANY (ARRAY("
+        "SELECT ctid FROM nexus.bootstrap_tokens WHERE expires_at < now() - interval '30 days'"
+        " LIMIT :batch FOR UPDATE SKIP LOCKED))"
+    ),
     "invitations": text(
         "DELETE FROM nexus.invitations WHERE ctid = ANY (ARRAY("
         "SELECT ctid FROM nexus.invitations WHERE expires_at < now() - interval '30 days'"

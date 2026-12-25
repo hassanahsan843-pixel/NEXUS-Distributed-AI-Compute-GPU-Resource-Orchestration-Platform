@@ -96,7 +96,7 @@ An image that needs root is refused with an explanation. The network plug-in mus
 | Use | Method | Rotation |
 |---|---|---|
 | External traffic | TLS 1.3 (1.2 accepted) | Automatic |
-| Agent | mTLS, certificate 24 h, private CA | Automatic; CA yearly |
+| Agent | mTLS, certificate 24 h, private CA | Automatic; CA yearly (deployment guide, section 6) |
 | Between services | mTLS or an encrypted cluster network; decided in Gen 3 | Automatic |
 | Access tokens | EdDSA signature, key ID in the header | 90 days, two keys valid during change |
 | Secrets | AES-256-GCM, one data key per secret, wrapped by the master key | Yearly, re-wrapping only |

@@ -23,6 +23,8 @@ SECRETS = {
 }  # bytes
 PORTS = {  # variable: default, first profile that uses it
     "NEXUS_API_PORT": (41001, "core"),
+    "NEXUS_AGENT_PORT": (41002, "core"),
+    "NEXUS_AGENT_BOOTSTRAP_PORT": (41003, "core"),
     "NEXUS_POSTGRES_PORT": (41432, "core"),
     "NEXUS_REDIS_PORT": (41379, "core"),
     "NEXUS_KAFKA_PORT": (41092, "events"),

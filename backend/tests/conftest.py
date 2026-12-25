@@ -26,6 +26,8 @@ def _no_nexus_variables(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NEXUS_REDIS_URL", REDIS)
     monkeypatch.setenv("NEXUS_JWT_PRIVATE_KEY", "1" * 64)
     monkeypatch.setenv("NEXUS_DATABASE_DIRECT_URL", URL)
+    monkeypatch.setenv("NEXUS_AGENT_CA_FILE", "ca.crt")  # read only when the process starts
+    monkeypatch.setenv("NEXUS_AGENT_CA_KEY_FILE", "ca.key")
 
 
 async def _fine() -> None:

@@ -36,10 +36,10 @@ Bound to 127.0.0.1 only.
 |---|---|---|---|
 | 41000 | Console | 41333 | S3 |
 | 41001 | API | 41090 | Prometheus |
-| 41002 | Agent gRPC | 41030 | Grafana |
+| 41002 | Agent gRPC, mutual TLS | 41030 | Grafana |
 | 41432 | PostgreSQL | 41643 | kind Kubernetes API |
 | 41379 | Redis | 41080 | kind gateway |
-| 41092 | Kafka | | |
+| 41092 | Kafka | 41003 | Agent registration |
 
 ## 3. Images
 

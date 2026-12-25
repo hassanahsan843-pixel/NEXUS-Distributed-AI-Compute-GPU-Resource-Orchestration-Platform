@@ -100,10 +100,18 @@ task gpu:train
 | `NEXUS_JWT_PREVIOUS_KEY` | Only while the key is changed: the old one, for at least 10 minutes | Yes |
 | `FORWARDED_ALLOW_IPS` | Address of the reverse proxy. Without it, limits per address see only the proxy | No |
 | `NEXUS_MASTER_KEY_FILE` | Wraps the keys of stored secrets | Yes |
-| `NEXUS_AGENT_CA_FILE`, `_KEY_FILE` | Issues agent certificates | Key |
+| `NEXUS_AGENT_CA_FILE`, `NEXUS_AGENT_CA_KEY_FILE` | Private CA of the agents: `ca.crt` and `ca.key`. Required for the api | Key |
+| `NEXUS_AGENT_SERVER_NAMES` | Host names and addresses by which agents reach the api, separated by commas. Default `localhost,127.0.0.1` | No |
+| `NEXUS_AGENT_PORT`, `NEXUS_AGENT_BOOTSTRAP_PORT` | Ports inside the container: 8002 with mutual TLS, 8003 for registration. In the local `.env` the same names set the ports on this computer (41002, 41003) | No |
 | `NEXUS_PUBLIC_URL` | Address of the console | No |
 
 **First administrator** of a new installation: run `python -m nexus.main_admin <email>` once in an api container. It creates a Super Admin and prints a temporary password. With `--reset` it replaces a forgotten password of any account and ends its sessions.
+
+**Private CA of the agents.** `python -m nexus.main_ca <folder>` creates `ca.crt` and `ca.key`, valid for two years, and never replaces existing ones. The local platform does this by itself. Every agent needs `ca.crt`; only the api may read `ca.key`. The api warns in its log 60 days before the end. To change the CA once a year without interruption:
+
+1. Create the new one in another folder. Append its `ca.crt` to the current file and restart the api. Agents receive both with their next renewal, so wait 24 hours.
+2. Put the new certificate first in the file, use the new `ca.key`, and restart.
+3. After another 24 hours remove the old certificate from the file.
 
 The process stops at start with a clear message if a required value is missing or a default secret is used outside `local`. In Kubernetes these are Secrets, or an external secret store.
 
@@ -139,6 +147,7 @@ Without step 3, containers that started after the backup would be unknown, and t
 | GPU not visible | `nvidia-smi` in Windows first, then `task gpu:check`; update the driver or WSL |
 | "An Application Control policy has blocked this file" | Windows blocks programs in `.venv`. Use `task lint` and `task test`, which run the tools in a container |
 | Docker cannot resolve names (`dns error`, `i/o timeout`), but Windows can | Restart Docker Desktop. This stops the containers of all projects |
-| Node stays REGISTERING | Certificate or time problem: see the agent log |
+| Node stays REGISTERING | Certificate or time problem: see the agent log. The api does not see a connection that TLS refuses |
+| "A node with this host name is active" | The node lost its certificate while the old one is valid. Wait until it ends (at most 24 h), then use a new token |
 | Job stays QUEUED | Open the job: the reason is stated for each node |
 | Paths such as `C:/Program Files/Git/...` in an error | Git Bash rewrote a container path; set `MSYS_NO_PATHCONV=1` or use PowerShell |

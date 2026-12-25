@@ -65,7 +65,7 @@ async def test_every_role_at_every_endpoint(person: Person, owner: asyncpg.Conne
                 assert outcome(response) in ((200, None), (201, None), (409, "NAME_TAKEN")), (role, path)
             checked += 1
             refused += not allowed
-    assert (checked, refused) == (85, 25)
+    assert (checked, refused) == (100, 33)
     assert (
         await owner.fetchval("SELECT count(*) FROM nexus.audit_logs WHERE action = 'access.denied'")
         == refused
@@ -80,6 +80,7 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
         ("membership_id", "memberships"),
         ("invitation_id", "invitations"),
         ("api_key_id", "api_keys"),
+        ("pool_id", "node_pools"),
     ):
         foreign[name] = str(await owner.fetchval(f"SELECT id FROM nexus.{table} WHERE org_id = $1", UUID(B)))
     foreign["session_id"] = str(
@@ -102,14 +103,16 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
         return found
 
     client = await person("root@example.test", "ORG_ADMIN")
-    before, checked = await rows(), 0
+    before, checked, matrix = await rows(), 0, documented()
     for method, path, operation in await endpoints(client):
         if "{" in path:
             address = re.sub(r"\{(\w+)\}", lambda m: foreign[m[1]], path).removeprefix("/api/v1")
             response = await client.request(method, address, json=BODIES.get(operation["operationId"]))
-            assert outcome(response) == (404, "NOT_FOUND"), (method, path)
+            permitted = operation["x-permission"] == "self" or matrix[operation["x-permission"]][0] != "-"
+            expected = (404, "NOT_FOUND") if permitted else (403, "NOT_PERMITTED")
+            assert outcome(response) == expected, (method, path)
             checked += 1
-    assert checked == 8
+    assert checked == 9
     assert await rows() == before
     invite = await client.post(
         "/invitations", json=BODIES["createInvitation"] | {"team_id": foreign["team_id"]}

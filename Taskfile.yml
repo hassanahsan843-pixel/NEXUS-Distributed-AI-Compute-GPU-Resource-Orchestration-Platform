@@ -78,21 +78,25 @@ tasks:
     cmds:
       - >-
         {{.DEV}} sh -c 'openapi-spec-validator ../docs/api/openapi.yaml &&
-        python -m grpc_tools.protoc -I ../docs/api --descriptor_set_out=/dev/null ../docs/api/worker.proto && echo "worker.proto: OK" &&
+        python -m grpc_tools.protoc -I nexus/platform=../docs/api --python_out=/tmp --pyi_out=/tmp nexus/platform/worker.proto &&
+        for f in worker_pb2.py worker_pb2.pyi; do cmp /tmp/nexus/platform/$f src/nexus/platform/$f || exit 1; done && echo "worker.proto: OK" &&
         python ../scripts/check_docs.py --check'
+  proto:
+    desc: Generate the Python code of the agent protocol from docs/api/worker.proto
+    cmds: ["{{.DEV}} python -m grpc_tools.protoc -I nexus/platform=../docs/api --python_out=src --pyi_out=src nexus/platform/worker.proto"]
   events:
     desc: Write the JSON Schemas of the events to contracts/events
     cmds:
       - >-
-        {{.DEV}} python -c 'import json, pathlib, nexus.main_worker; from nexus.platform.events import schemas;
+        {{.DEV}} python -c 'import json, pathlib, nexus.main_api, nexus.main_worker; from nexus.platform.events import schemas;
         [pathlib.Path("../contracts/events", n).write_text(json.dumps(s, indent=2) + chr(10)) for n, s in schemas().items()]'
   schema: { desc: "Stage 3: guarantees of the database schema, with contention", cmds: [bash docs/database/verify.sh] }
   test:database:
     desc: "Stage 3: migrations up and down, roles, isolation of the tenants, events and login, with PostgreSQL and Redis"
     deps:   # three servers, so that the parts can run at once. New files belong to the last part
       - { task: database-part, vars: { PART: login, FILES: "tests/database/test_login.py tests/database/test_organizations.py" } }
-      - { task: database-part, vars: { PART: events, FILES: "tests/database/test_relay.py tests/database/test_idempotency.py tests/database/test_api_keys.py" } }
-      - { task: database-part, vars: { PART: ledger, FILES: "tests/database --ignore=tests/database/test_login.py --ignore=tests/database/test_organizations.py --ignore=tests/database/test_relay.py --ignore=tests/database/test_idempotency.py --ignore=tests/database/test_api_keys.py" } }
+      - { task: database-part, vars: { PART: events, FILES: "tests/database/test_relay.py tests/database/test_idempotency.py tests/database/test_api_keys.py tests/database/test_agents.py" } }
+      - { task: database-part, vars: { PART: ledger, FILES: "tests/database --ignore=tests/database/test_login.py --ignore=tests/database/test_organizations.py --ignore=tests/database/test_relay.py --ignore=tests/database/test_idempotency.py --ignore=tests/database/test_api_keys.py --ignore=tests/database/test_agents.py" } }
   database-part:
     internal: true
     vars:

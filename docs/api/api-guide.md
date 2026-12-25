@@ -65,6 +65,8 @@ O = whole organization, T = own teams, S = own objects only, – = not permitted
 
 A viewer at organization level reads the whole organization. An Organization Admin can change team and queue quotas within the organization's own limit; only a Super Admin can change that limit.
 
+A bootstrap token has the form `nxb_<secret>`, is valid for 1 hour and registers one node. Simulated nodes need a pool of the kind `SIMULATED`.
+
 Nodes are shared, so members can see hardware and whether it is in use. They cannot see which organization uses it. An object of another organization returns 404, not 403, so that its existence is not revealed.
 
 Rules for roles and invitations:

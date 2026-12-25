@@ -188,6 +188,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "updateMember": {"role": "VIEWER"},
     "createInvitation": {"email": "new@example.test", "role": "VIEWER"},
     "acceptInvitation": {"token": "x"},
+    "createNodePool": {"name": "New one", "provider": "MANUAL"},
     "createApiKey": {"name": "script", "scopes": ["org:read"]},
 }
 
@@ -219,4 +220,4 @@ async def test_every_endpoint_needs_a_login_unless_it_is_public(make_app: AppFac
                         check_problem(response, 401, "NOT_AUTHENTICATED")
                         assert response.headers["WWW-Authenticate"] == "Bearer"
                         checked += 1
-    assert checked == 4 * 23
+    assert checked == 4 * 26

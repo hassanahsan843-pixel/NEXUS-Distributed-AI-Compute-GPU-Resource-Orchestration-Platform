@@ -2,6 +2,7 @@
 
 import re
 import sys
+from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urlsplit
 
@@ -16,9 +17,16 @@ DATABASE: dict[str, str] = {
     "worker": "database_direct_url",
     "migrate": "database_owner_url",
 }
-# What a process cannot work without. The api uses the system role only in the identity module.
+# What a process cannot work without. The api uses the system role only where no tenant is known (LLD).
 REQUIRED: dict[str, tuple[str, ...]] = {
-    "api": ("database_url", "database_direct_url", "redis_url", "jwt_private_key"),
+    "api": (
+        "database_url",
+        "database_direct_url",
+        "redis_url",
+        "jwt_private_key",
+        "agent_ca_file",
+        "agent_ca_key_file",
+    ),
     "scheduler": ("database_direct_url",),
     "worker": ("database_direct_url",),
     "migrate": ("database_owner_url",),
@@ -43,6 +51,11 @@ class Settings(BaseSettings):
     redis_url: SecretStr | None = None
     jwt_private_key: SecretStr | None = None  # Ed25519: 32 random bytes as hex digits
     jwt_previous_key: SecretStr | None = None  # still accepted while the key is being changed
+    agent_ca_file: Path | None = None  # certificates of the private CA; the first one issues
+    agent_ca_key_file: Path | None = None
+    agent_server_names: str = "localhost,127.0.0.1"  # by which agents reach this server
+    agent_port: int = Field(default=8002, ge=1, le=65535)  # mutual TLS
+    agent_bootstrap_port: int = Field(default=8003, ge=1, le=65535)
     database_pool_size: int = Field(default=5, ge=4, le=20)  # the worker holds up to 4 at once
     readiness_timeout_seconds: float = Field(default=2, gt=0, le=10)
     loop_stale_seconds: float = Field(default=60, ge=1, le=600)

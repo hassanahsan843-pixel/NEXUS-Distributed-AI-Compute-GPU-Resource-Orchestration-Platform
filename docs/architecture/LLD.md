@@ -16,7 +16,7 @@ nexus/
 │   │   ├── execution/  training/  checkpoint/  recovery/
 │   │   ├── autoscaler/  intelligence/  monitoring/  billing/
 │   │   ├── platform/       database, migrations (Alembic, in SQL), outbox, events, storage, config, telemetry
-│   │   └── main_api.py  main_scheduler.py  main_worker.py  main_migrate.py  main_admin.py
+│   │   └── main_api.py  main_scheduler.py  main_worker.py  main_migrate.py  main_admin.py  main_ca.py
 │   └── tests/              unit tests; tests/database needs PostgreSQL
 ├── scheduler/src/nexus_sched/   pure library
 │   ├── algorithms/  policies/  placement/  optimization/
@@ -43,7 +43,7 @@ Each module has `router.py` (HTTP only), `service.py` (use cases, the public int
 
 The gateway checks every request under `/api/v1` before an endpoint runs: token and session, rate limit, temporary password. An endpoint is open only if it is listed in `PUBLIC` in `gateway/api.py`, so a new one is protected by default. Routers get the caller as `Caller` from `platform/http.py`.
 
-The api has a second database role, `nexus_system`, with its own connections. Only two modules get it: identity, because login has to find a user before the organization is known, and organization, for Super Admins, for changing an organization and for accepting an invitation, where the caller is not a member yet. Each of these uses checks the caller itself.
+The api has a second database role, `nexus_system`, with its own connections. Three modules get it: identity, because login has to find a user before the organization is known, and organization, for Super Admins, for changing an organization and for accepting an invitation, where the caller is not a member yet, and resource, for node pools and for agents, which belong to no organization. Each of these uses checks the caller itself.
 
 **Permissions.** Every endpoint names its permission with `needs(...)`. The gateway refuses the request if the caller has this permission nowhere, or if an endpoint names none. The service then checks with `caller.require(permission, team)` whether it covers the object it found. Roles are read from the database at every request. The matrix is in `nexus/platform/permissions.py`; tests compare it with the API guide and try every role at every endpoint.
 
@@ -273,6 +273,8 @@ status:
 | Reconnect | exponential backoff 1–30 s with full jitter |
 | Buffer when disconnected | 10,000 messages or 20 MiB; oldest metrics are dropped first, status messages never |
 | Certificate | valid 24 h, renewed after 16 h |
+| Bootstrap token | valid 1 h, one node; stays unused if the registration fails |
+| Limits | 60 registrations per minute and address, 10 renewals per minute and node, messages up to 1 MiB |
 
 If heartbeats stop for more than half of all nodes within one minute, the control plane assumes a fault on its own side. It suspends LOST transitions and raises an alert, since mass recovery would make things worse.
 
