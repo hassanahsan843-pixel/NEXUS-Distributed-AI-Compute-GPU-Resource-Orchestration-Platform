@@ -41,6 +41,7 @@ task up
 | `task ps`, `task logs` | State and logs of the services |
 | `task sim NODES=20` (G1-T11) | Starts simulated agents with the reference profile |
 | `task test` | Unit tests |
+| `task events` | Writes the JSON Schemas of the events after a change |
 | `task check` | Everything a change must pass before a commit |
 | `task test:database` | Migrations up and down, roles and tenant isolation, in a temporary PostgreSQL |
 | `task test:integration PROFILE=events` | Tests the running platform as a separate project |

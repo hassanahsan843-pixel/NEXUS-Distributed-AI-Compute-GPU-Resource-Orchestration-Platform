@@ -76,6 +76,12 @@ tasks:
         {{.DEV}} sh -c 'openapi-spec-validator ../docs/api/openapi.yaml &&
         python -m grpc_tools.protoc -I ../docs/api --descriptor_set_out=/dev/null ../docs/api/worker.proto && echo "worker.proto: OK" &&
         python ../scripts/check_docs.py --check'
+  events:
+    desc: Write the JSON Schemas of the events to contracts/events
+    cmds:
+      - >-
+        {{.DEV}} python -c 'import json, pathlib, nexus.main_worker; from nexus.platform.events import schemas;
+        [pathlib.Path("../contracts/events", n).write_text(json.dumps(s, indent=2) + chr(10)) for n, s in schemas().items()]'
   schema: { desc: "Stage 3: guarantees of the database schema, with contention", cmds: [bash docs/database/verify.sh] }
   test:database:
     desc: "Stage 3: migrations up and down, roles, isolation of the tenants, in a temporary PostgreSQL"

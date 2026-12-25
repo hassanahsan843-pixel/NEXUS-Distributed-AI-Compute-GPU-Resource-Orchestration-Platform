@@ -36,14 +36,15 @@ def current(field: ContextField) -> str | None:
     return (_context.get() or {}).get(field)
 
 
-def _clean(value: Any) -> Any:
+def redact(value: Any) -> Any:
+    """Hides values whose name says that they are secret, and passwords in addresses."""
     if isinstance(value, str):
         return _URL_PASSWORD.sub(r"\1[REDACTED]@", value)
     if isinstance(value, dict):
-        return {str(k): "[REDACTED]" if _SECRET_NAME.search(str(k)) else _clean(v) for k, v in value.items()}
+        return {str(k): "[REDACTED]" if _SECRET_NAME.search(str(k)) else redact(v) for k, v in value.items()}
     if isinstance(value, list | tuple | set | frozenset):
-        return [_clean(v) for v in value]
-    return value if value is None or isinstance(value, bool | int | float) else _clean(str(value))
+        return [redact(v) for v in value]
+    return value if value is None or isinstance(value, bool | int | float) else redact(str(value))
 
 
 class JsonFormatter(logging.Formatter):
@@ -53,16 +54,16 @@ class JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         extra = {k: v for k, v in record.__dict__.items() if k not in _STANDARD}
-        line: dict[str, Any] = _clean(extra)
+        line: dict[str, Any] = redact(extra)
         if record.exc_info:
-            line["exception"] = _clean(self.formatException(record.exc_info))
+            line["exception"] = redact(self.formatException(record.exc_info))
         # Written last, so that an extra field cannot replace them.
         line |= {
             "time": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "service": self._service,
             "logger": record.name,
-            "message": _clean(record.getMessage()),
+            "message": redact(record.getMessage()),
         }
         line |= {field: current(field) for field in CONTEXT_FIELDS}
         return json.dumps(line, ensure_ascii=False)

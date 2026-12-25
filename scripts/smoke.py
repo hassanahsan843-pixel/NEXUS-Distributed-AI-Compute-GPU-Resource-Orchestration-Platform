@@ -161,6 +161,18 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         return True
 
     check("seed data can be loaded twice", seeded)
+
+    def delivered() -> bool:
+        event = (
+            "INSERT INTO nexus.outbox_events (topic, partition_key, type, payload)"
+            " VALUES ('nexus.platform', 'k', 't.t.v1', '{}');"
+            " SELECT pg_notify('nexus_outbox', '')"
+        )
+        dc(*psql, "-c", event)
+        waiting = "SELECT count(*) FROM nexus.outbox_events WHERE published_at IS NULL"
+        return eventually(lambda: dc(*psql, "-c", waiting) == "0", 5)
+
+    check("the worker delivers events", delivered)
     check(
         "migrating again changes nothing",
         lambda: (

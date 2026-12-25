@@ -8,8 +8,10 @@ from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from nexus.platform.config import Settings
+from nexus.platform.config import Service, Settings
+from nexus.platform.database import create_engine
 from nexus.platform.migrate import migrate
 
 ADMIN = os.environ.get("TEST_DATABASE_URL", "")  # postgresql://owner:password@host:port/postgres
@@ -32,6 +34,13 @@ def settings(database: str, environment: str = "test") -> Settings:
         "database_system_password": SYSTEM,
     }
     return Settings(service="migrate", environment=environment, **values)  # type: ignore[arg-type]
+
+
+def engine_of(database: str, service: Service) -> AsyncEngine:
+    """The same engine, role and limits as the process has."""
+    login = ("nexus_api", API) if service == "api" else ("nexus_system", SYSTEM)
+    address = url(database, *login).replace("postgresql:", "postgresql+asyncpg:")
+    return create_engine(Settings(service=service, database_url=address, database_direct_url=address))  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -82,3 +91,19 @@ async def api(database: str, owner: asyncpg.Connection) -> AsyncIterator[asyncpg
     connection = await asyncpg.connect(url(database, "nexus_api", API))
     yield connection
     await connection.close()
+
+
+@pytest.fixture
+async def api_engine(database: str, owner: asyncpg.Connection) -> AsyncIterator[AsyncEngine]:
+    await owner.execute(FIXTURES)
+    await owner.execute("DELETE FROM nexus.outbox_events; DELETE FROM nexus.idempotency_keys")
+    engine = engine_of(database, "api")
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+async def worker_engine(database: str) -> AsyncIterator[AsyncEngine]:
+    engine = engine_of(database, "worker")
+    yield engine
+    await engine.dispose()

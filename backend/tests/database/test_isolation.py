@@ -1,4 +1,4 @@
-"""TC-SEC-02: without any filter in the query, the database returns no rows of another organization."""
+"""TC-SEC-02 and TC-SEC-17: without any filter in the query, the database returns no rows of another organization."""
 
 import asyncpg
 import pytest
@@ -28,7 +28,7 @@ async def be(connection: asyncpg.Connection, org: str, user: str = "") -> None:
 
 async def test_every_table_the_api_can_use_is_protected(owner: asyncpg.Connection) -> None:
     tables = await owner.fetch(TABLES)
-    assert len(tables) > 22
+    assert len(tables) > 24
     assert [t["relname"] for t in tables if t["relispartition"] and t["usable"]] == []
     open_tables = {
         t["relname"] for t in tables if t["usable"] and not (t["relrowsecurity"] and t["has_policy"])
@@ -126,6 +126,14 @@ async def test_the_audit_log_can_only_grow(owner: asyncpg.Connection, api: async
                     await connection.execute(command)
     with pytest.raises(asyncpg.InsufficientPrivilegeError):
         await api.execute(f"SELECT FROM {partition}")
+    await owner.execute("SET ROLE nexus_system")
+    for command in (
+        "DELETE FROM nexus.audit_logs",
+        "UPDATE nexus.audit_logs SET action = 'y'",
+        f"DELETE FROM {partition}",
+    ):
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await owner.execute(command)
 
 
 async def test_new_partitions_are_closed_too(owner: asyncpg.Connection, api: asyncpg.Connection) -> None:

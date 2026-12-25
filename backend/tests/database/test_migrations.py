@@ -54,7 +54,7 @@ async def test_the_migrations_create_the_designed_schema(new_database: NewDataba
             "SELECT count(*) FROM pg_class WHERE relnamespace = 'nexus'::regnamespace"
             " AND relkind IN ('r', 'p') AND NOT relispartition"
         )
-        assert tables == 22  # ERD.md, section 2, generation 1
+        assert tables == 24  # ERD.md, section 2, generation 1
     finally:
         await real.close()
         await designed.close()

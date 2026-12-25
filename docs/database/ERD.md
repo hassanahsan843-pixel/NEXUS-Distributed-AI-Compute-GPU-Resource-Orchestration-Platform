@@ -91,9 +91,9 @@ erDiagram
 
 | Gen | Tables |
 |---|---|
-| 1 | organizations, users, teams, roles, role_permissions, memberships, invitations, sessions, api_keys, audit_logs, node_pools, bootstrap_tokens, nodes, gpus, queues, job_transitions, jobs, job_events, outbox_events, idempotency_keys, datasets, dataset_versions (the last two are empty until Gen 4 but referenced by jobs) |
+| 1 | organizations, users, teams, roles, role_permissions, memberships, invitations, sessions, api_keys, audit_logs, node_pools, bootstrap_tokens, nodes, gpus, queues, job_transitions, jobs, job_events, outbox_events, processed_events, dead_letter_events, idempotency_keys, datasets, dataset_versions (the last two are empty until Gen 4 but referenced by jobs) |
 | 2 | quotas, scheduling_policies, job_attempts, allocations, allocation_gpus, scheduling_decisions |
-| 3 | secrets, container_images, processed_events, dead_letter_events |
+| 3 | secrets, container_images |
 | 4 | training_runs, training_metrics, models, model_versions, workload_history |
 | 5 | checkpoints, checkpoint_files, incidents, incident_events |
 | 6 | capacity_reservations, scaling_events |

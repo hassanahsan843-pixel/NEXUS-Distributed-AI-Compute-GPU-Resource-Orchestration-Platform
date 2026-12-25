@@ -28,7 +28,7 @@ line-length = 110
 select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "RUF", "PT", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
-"tests/database/*" = ["S", "E501"]   # SQL in one line
+"tests/database/*" = ["S", "E501", "ASYNC110", "PT012"]   # SQL in one line; waiting for the server
 
 [tool.mypy]
 strict = true

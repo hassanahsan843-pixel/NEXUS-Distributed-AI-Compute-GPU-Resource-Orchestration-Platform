@@ -6,6 +6,7 @@ import signal
 from collections.abc import Callable, Sequence
 
 import uvicorn
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from nexus.gateway.app import create_app
 from nexus.platform.config import Service, Settings, load_settings
@@ -15,11 +16,12 @@ from nexus.platform.logging import configure_logging
 from nexus.platform.loops import Loop
 
 log = logging.getLogger(__name__)
-LoopFactory = Callable[[Settings], Sequence[Loop]]
+LoopFactory = Callable[[AsyncEngine], Sequence[Loop]]
 
 
-async def serve(settings: Settings, loops: Sequence[Loop]) -> None:
+async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
     engine = create_engine(settings)
+    loops = loop_factory(engine)
     health = Health(
         ready={"database": lambda: ping(engine)},
         alive={loop.name: lambda loop=loop: loop.is_fresh(settings.loop_stale_seconds) for loop in loops},
@@ -62,6 +64,6 @@ def run(service: Service, loops: LoopFactory = lambda _: ()) -> None:
     configure_logging(service, settings.log_level)
 
     async def main() -> None:
-        await serve(settings, loops(settings))
+        await serve(settings, loops)
 
     asyncio.run(main())

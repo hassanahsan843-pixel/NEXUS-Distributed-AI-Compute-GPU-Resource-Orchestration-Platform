@@ -383,6 +383,24 @@ CREATE TABLE outbox_events (
   published_at timestamptz
 );
 CREATE INDEX outbox_pending_ix ON outbox_events (id) WHERE published_at IS NULL;
+CREATE TABLE processed_events (
+  consumer text NOT NULL,
+  event_id uuid NOT NULL,
+  processed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (consumer, event_id)
+);
+CREATE TABLE dead_letter_events (
+  id uuid PRIMARY KEY DEFAULT uuidv7(),
+  consumer text NOT NULL,
+  event_id uuid NOT NULL,
+  topic text NOT NULL,
+  payload jsonb NOT NULL,
+  error text NOT NULL,
+  attempts int NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  replayed_at timestamptz,
+  UNIQUE (consumer, event_id)
+);
 CREATE TABLE idempotency_keys (
   org_id uuid NOT NULL REFERENCES organizations,
   user_id uuid NOT NULL REFERENCES users,
@@ -456,7 +474,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA nexus TO nexus_syst
 REVOKE UPDATE, DELETE ON audit_logs FROM nexus_system;
 
 GRANT SELECT ON ALL TABLES IN SCHEMA nexus TO nexus_api;
-REVOKE SELECT ON bootstrap_tokens, outbox_events FROM nexus_api;
+REVOKE SELECT ON bootstrap_tokens, outbox_events, processed_events, dead_letter_events FROM nexus_api;
 REVOKE SELECT ON users FROM nexus_api;
 GRANT SELECT (id, email, display_name, status, is_super_admin, created_at) ON users TO nexus_api;
 GRANT UPDATE (display_name) ON users TO nexus_api;

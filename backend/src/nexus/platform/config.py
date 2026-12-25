@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     database_owner_url: SecretStr | None = None
     database_api_password: SecretStr | None = None  # migrate gives these to the two roles
     database_system_password: SecretStr | None = None
-    database_pool_size: int = Field(default=5, ge=1, le=20)
+    database_pool_size: int = Field(default=5, ge=4, le=20)  # the worker holds up to 4 at once
     readiness_timeout_seconds: float = Field(default=2, gt=0, le=10)
     loop_stale_seconds: float = Field(default=60, ge=1, le=600)
     shutdown_grace_seconds: int = Field(default=10, ge=0, le=60)
