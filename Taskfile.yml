@@ -15,6 +15,13 @@ vars:
     -e PYTHONPATH=/repo/backend/src -e UV_NO_INSTALL_PROJECT=1
   DEV_RUN: '{{.UV_IMAGE}} uv run --quiet --locked'
   DEV: '{{.DEV_OPTIONS}} {{.DEV_RUN}}'
+  # The agent is a project of its own. Its tests also see the backend, for the real certificate authority.
+  AGENT_OPTIONS: >-
+    docker run --rm --memory 1500m --cpus 4 -v "{{.ROOT_DIR}}:/repo" -w /repo/worker
+    -v nexus-dev-agent-venv:/venv -v nexus-dev-cache:/cache -e UV_PROJECT_ENVIRONMENT=/venv -e UV_CACHE_DIR=/cache -e UV_HTTP_TIMEOUT=120
+    -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/tmp/coverage -e RUFF_CACHE_DIR=/cache/ruff -e MYPY_CACHE_DIR=/cache/mypy-agent
+    -e PYTHONPATH=/repo/worker/src:/repo/backend/src -e UV_NO_INSTALL_PROJECT=1 -e GRPC_VERBOSITY=NONE
+  AGENT: '{{.AGENT_OPTIONS}} {{.DEV_RUN}}'
 
   GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
   SEMGREP: semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
@@ -41,24 +48,37 @@ tasks:
       - "{{.COMPOSE}} --profile {{.PROFILE}} up --detach --wait --wait-timeout 240 --quiet-pull"
       - "{{.PY}} scripts/local.py seed"
       - echo "NEXUS is running. API http://localhost:41001/readyz (default port; the console follows in G1-T14)"
-  down: { desc: "Stop everything, keep the data", deps: [env], cmds: ["{{.COMPOSE}} --profile observe down"] }
+  down: { desc: "Stop everything, keep the data", deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent down"] }
   reset:
     desc: Delete the containers and data of NEXUS, nothing else
     deps: [env]
     prompt: "This deletes the local NEXUS database and all other nexus_ volumes for good. Continue?"
-    cmds: ["{{.COMPOSE}} --profile observe down --volumes"]
+    cmds: ["{{.COMPOSE}} --profile observe --profile agent down --volumes"]
   seed: { desc: Load the example data again, cmds: ["{{.PY}} scripts/local.py seed"] }
+  agent:
+    desc: "Make this computer a worker node of the running platform, with its GPU"
+    deps: ["build:agent"]
+    cmds: ["{{.PY}} scripts/local.py agent"]
   password:
     desc: "New temporary password for an account (EMAIL=engineer@aurora.example)"
     requires: { vars: [EMAIL] }
     cmds: ["{{.COMPOSE}} exec -T api python -m nexus.main_admin {{.EMAIL}} --reset"]
-  ps: { desc: Show the state of the services, deps: [env], cmds: ["{{.COMPOSE}} --profile observe ps"] }
-  logs: { desc: Follow the logs, deps: [env], cmds: ["{{.COMPOSE}} --profile observe logs --follow --tail 50"] }
+  ps: { desc: Show the state of the services, deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent ps"] }
+  logs: { desc: Follow the logs, deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent logs --follow --tail 50"] }
 
   # ---- checks. GitHub runs the same tasks, so a result here is a result there (infrastructure specification, section 6)
   check: { desc: "Stages 1 to 3: everything a change must pass before a commit", cmds: [task: lint, task: test, task: contract, task: schema, task: "test:database"] }
   lint:
     desc: "Stage 1: format, lint, types, module boundaries"
+    deps: ["lint:backend", "lint:agent"]
+  lint:agent:
+    internal: true
+    cmds:
+      - >-
+        {{.AGENT}} sh -c 'ruff format --check . & a=$!; ruff check . & b=$!; mypy & c=$!;
+        r=0; for p in $a $b $c; do wait $p || r=1; done; exit $r'
+  lint:backend:
+    internal: true
     cmds:
       - >-
         {{.DEV}} sh -c 'f="../scripts/local.py ../scripts/smoke.py ../scripts/test_local.py ../scripts/check_docs.py";
@@ -66,12 +86,23 @@ tasks:
         r=0; for p in $a $b $c $d; do wait $p || r=1; done; exit $r'
   format:
     desc: Format the code and apply safe fixes
-    cmds: ["{{.DEV}} sh -c 'f=\"../scripts/local.py ../scripts/smoke.py ../scripts/test_local.py ../scripts/check_docs.py\"; ruff check -q --fix . $f; ruff format . $f'"]
+    cmds:
+      - "{{.DEV}} sh -c 'f=\"../scripts/local.py ../scripts/smoke.py ../scripts/test_local.py ../scripts/check_docs.py\"; ruff check -q --fix . $f; ruff format . $f'"
+      - "{{.AGENT}} sh -c 'ruff check -q --fix .; ruff format .'"
   secrets:
     desc: "Stage 1: search all commits for secrets"
     cmds: ['docker run --rm --network none -v "{{.ROOT_DIR}}:/repo:ro" {{.GITLEAKS}} git /repo --no-banner --redact']
   test:
     desc: "Stage 2: unit tests"
+    deps: ["test:backend", "test:agent"]
+  test:agent:
+    internal: true
+    cmds: ["{{.AGENT}} pytest --cov --cov-report=term-missing:skip-covered --ignore=tests/gpu tests"]
+  test:gpu:
+    desc: "On a computer with an NVIDIA GPU: the agent compared with nvidia-smi, idle and under load"
+    cmds: ["{{.AGENT_OPTIONS}} --gpus all {{.DEV_RUN}} pytest -s --numprocesses 0 tests/gpu"]
+  test:backend:
+    internal: true
     cmds: ["{{.DEV}} pytest --cov --cov-report=term-missing:skip-covered --ignore=tests/database tests ../scripts/test_local.py"]
   contract:
     desc: "Stage 3: API and worker contracts, agreement of the documents"
@@ -79,11 +110,13 @@ tasks:
       - >-
         {{.DEV}} sh -c 'openapi-spec-validator ../docs/api/openapi.yaml &&
         python -m grpc_tools.protoc -I nexus/platform=../docs/api --python_out=/tmp --pyi_out=/tmp nexus/platform/worker.proto &&
-        for f in worker_pb2.py worker_pb2.pyi; do cmp /tmp/nexus/platform/$f src/nexus/platform/$f || exit 1; done && echo "worker.proto: OK" &&
+        for f in worker_pb2.py worker_pb2.pyi; do cmp /tmp/nexus/platform/$f src/nexus/platform/$f && cmp /tmp/nexus/platform/$f ../worker/src/nexus_agent/$f || exit 1; done && echo "worker.proto: OK" &&
         python ../scripts/check_docs.py --check'
   proto:
-    desc: Generate the Python code of the agent protocol from docs/api/worker.proto
-    cmds: ["{{.DEV}} python -m grpc_tools.protoc -I nexus/platform=../docs/api --python_out=src --pyi_out=src nexus/platform/worker.proto"]
+    desc: Generate the Python code of the agent protocol from docs/api/worker.proto, for the backend and the agent
+    cmds:
+      - "{{.DEV}} python -m grpc_tools.protoc -I nexus/platform=../docs/api --python_out=src --pyi_out=src nexus/platform/worker.proto"
+      - "{{.DEV}} cp src/nexus/platform/worker_pb2.py src/nexus/platform/worker_pb2.pyi ../worker/src/nexus_agent/"
   events:
     desc: Write the JSON Schemas of the events to contracts/events
     cmds:
@@ -124,25 +157,38 @@ tasks:
     cmds:
       - >-
         docker run --rm --memory 2g -v "{{.ROOT_DIR}}:/src:ro" -w /src {{.SEMGREP}} semgrep scan --quiet --metrics off --error --severity ERROR
-        --config p/python --config p/dockerfile --config p/github-actions backend scripts infrastructure .github docker-compose.yml
+        --config p/python --config p/dockerfile --config p/github-actions backend worker scripts infrastructure .github docker-compose.yml docker-compose.gpu.yml
   security:packages:
     desc: "Stage 5: locked packages and configuration files"
     cmds:
       - '{{.TRIVY}} fs --scanners vuln {{.GATE}} /repo/backend'
+      - '{{.TRIVY}} fs --scanners vuln {{.GATE}} /repo/worker'
       - '{{.TRIVY}} config {{.GATE}} /repo/infrastructure'
   security:image:
-    desc: "Stage 5: the image, its secrets and the licences of its Python packages"
+    desc: "Stage 5: the images, their secrets and the licences of their Python packages"
     deps: [build]
     cmds:
-      - '{{.PY}} scripts/local.py export'
-      - '{{.TRIVY}} image --input /repo/dist/image.tar --scanners vuln,secret --ignore-unfixed {{.GATE}}'
-      - '{{.TRIVY}} image --input /repo/dist/image.tar --scanners license --pkg-types library {{.GATE}}'
+      - for: [backend, agent]
+        cmd: |
+          set -e
+          {{.PY}} scripts/local.py export {{.ITEM}}
+          {{.TRIVY}} image --input /repo/dist/image.tar --scanners vuln,secret --ignore-unfixed {{.GATE}}
+          {{.TRIVY}} image --input /repo/dist/image.tar --scanners license --pkg-types library {{.GATE}}
   build:
-    desc: "Stage 6: build the image"
+    desc: "Stage 6: build the images"
+    deps: ["build:backend", "build:agent"]
+  build:backend:
+    internal: true
     cmds: ["docker build --quiet --file infrastructure/docker/backend.Dockerfile --build-arg REVISION={{.REVISION}} --tag nexus-backend:dev backend"]
+  build:agent:
+    internal: true
+    cmds: ["docker build --quiet --file infrastructure/docker/agent.Dockerfile --build-arg REVISION={{.REVISION}} --tag nexus-agent:dev worker"]
   sbom:
-    desc: "Stage 6: list of all packages in the image, in dist/"
+    desc: "Stage 6: list of all packages in each image, in dist/"
     deps: [build]
     cmds:
-      - '{{.PY}} scripts/local.py export'
-      - '{{.TRIVY}} image --input /repo/dist/image.tar --format cyclonedx --output /repo/dist/sbom.cdx.json'
+      - for: [backend, agent]
+        cmd: |
+          set -e
+          {{.PY}} scripts/local.py export {{.ITEM}}
+          {{.TRIVY}} image --input /repo/dist/image.tar --format cyclonedx --output /repo/dist/sbom-{{.ITEM}}.cdx.json

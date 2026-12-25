@@ -21,7 +21,7 @@ nexus/
 ├── scheduler/src/nexus_sched/   pure library
 │   ├── algorithms/  policies/  placement/  optimization/
 │   └── simulator/
-├── worker/src/nexus_agent/      bootstrap, discovery, monitor, health, sim
+├── worker/src/nexus_agent/      identity, host, gpus, buffer, agent (connection); sim follows
 ├── operator/                    Go: api/v1alpha1, controllers
 ├── sdk/src/nexus_sdk/           metrics, checkpoints, launcher
 ├── ml/                          datasets, features, training, evaluation, registry
@@ -280,7 +280,11 @@ If heartbeats stop for more than half of all nodes within one minute, the contro
 
 A node returns to READY only after: certificate valid → inventory received → unexpected containers stopped → health checks passed.
 
-**GPU health.** A GPU becomes UNHEALTHY on failed NVML queries, critical driver errors, uncorrectable ECC errors (where available) or a temperature above the limit. It is then excluded. Running jobs are recovered only if they fail or the device disappears.
+**Inside the agent.** Observing and the connection are two tasks. Observing never waits for the network: reports go into the buffer, which is in memory only, because after a restart the agent reports the current state anyway. Reports have ascending numbers and are sent again after a reconnection until the control plane confirms them. Hello and Inventory are not buffered, since each Hello brings the current inventory. NVML runs in a thread of its own; if the driver does not answer within 4 s, the heartbeats go on and report the GPUs as UNHEALTHY. If the driver fails as a whole, the GPUs known so far stay in the inventory.
+
+**Identity on the node.** Key and certificate are in one file that is replaced as a whole. The key never leaves the machine. After a renewal the agent connects again at once, because the server ends a stream together with the certificate it began with. If the control plane refuses the node and there is no new token, the agent ends with exit code 2.
+
+**GPU health.** Critical driver errors (Xid) are not observed yet: WSL2 does not report them, so they follow with the first Linux machine (T4). A hot GPU counts as healthy again 5 degrees below the limit. A GPU becomes UNHEALTHY on failed NVML queries, critical driver errors, uncorrectable ECC errors (where available) or a temperature above the limit. It is then excluded. Running jobs are recovered only if they fail or the device disappears.
 
 ## 9. SDK in the workload container
 

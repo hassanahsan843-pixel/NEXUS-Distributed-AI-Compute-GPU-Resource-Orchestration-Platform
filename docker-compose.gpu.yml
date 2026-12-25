@@ -1,0 +1,6 @@
+# Added by scripts/local.py on a computer with an NVIDIA GPU. Without one, Docker would refuse to start the agent.
+services:
+  agent:
+    gpus: all
+    # utility: NVML. compute: libcuda, from which NVML reads the CUDA version.
+    environment: { NVIDIA_DRIVER_CAPABILITIES: "utility,compute" }

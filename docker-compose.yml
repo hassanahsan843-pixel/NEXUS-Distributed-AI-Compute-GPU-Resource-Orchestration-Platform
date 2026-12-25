@@ -61,12 +61,32 @@ services:
   agent-ca:
     <<: *backend
     restart: "no"
-    command: [python, -m, nexus.main_ca, /var/lib/nexus/ca]
+    # The agents get only the certificate, in a volume of its own.
+    command: [sh, -c, python -m nexus.main_ca /var/lib/nexus/ca && cp /var/lib/nexus/ca/ca.crt /var/lib/nexus/trust/]
     healthcheck: { disable: true }
     depends_on: {}
     network_mode: none
-    volumes: ["agent-ca:/var/lib/nexus/ca"]
+    volumes: ["agent-ca:/var/lib/nexus/ca", "agent-trust:/var/lib/nexus/trust"]
     mem_limit: 128m
+
+  # This computer as a worker node. `task agent` starts it, with the GPU if there is one.
+  agent:
+    <<: *common
+    image: nexus-agent:dev
+    pull_policy: never
+    profiles: [agent]
+    hostname: nexus-local
+    read_only: true
+    cap_drop: [ALL]
+    init: true
+    environment:
+      NEXUS_AGENT_CONTROL_ADDRESS: api:8002
+      NEXUS_AGENT_BOOTSTRAP_ADDRESS: api:8003
+      NEXUS_AGENT_CA_FILE: /var/lib/nexus/trust/ca.crt
+      NEXUS_AGENT_BOOTSTRAP_TOKEN: ${NEXUS_AGENT_BOOTSTRAP_TOKEN:-}
+      NEXUS_AGENT_RESERVED_MEMORY_MIB: 6144   # the platform itself runs on this node
+    volumes: ["agent-trust:/var/lib/nexus/trust:ro", "agent-state:/var/lib/nexus-agent"]
+    mem_limit: 256m
 
   api:
     <<: *backend
@@ -186,6 +206,8 @@ services:
 volumes:
   postgres:
   agent-ca:
+  agent-trust:
+  agent-state:
   kafka:
   s3:
   prometheus:

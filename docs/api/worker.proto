@@ -35,7 +35,9 @@ message RenewCertificateResponse {
 }
 
 message AgentMessage {
-  // Increases by one per agent process. With session_id it identifies duplicates.
+  // Increases by one per report of an agent process. With session_id it identifies duplicates. Gaps are possible:
+  // a full buffer drops old heartbeats. Hello and Inventory have the number 0: they bring the current state, are
+  // never sent again and need no Ack.
   uint64 sequence = 1;
   string session_id = 2;
   google.protobuf.Timestamp observed_at = 3;  // information only, never used for liveness
@@ -53,7 +55,7 @@ message ControlMessage {
   uint64 sequence = 1;
   oneof body {
     HelloAck hello_ack = 10;
-    Ack ack = 11;                  // highest agent sequence that is durably stored
+    Ack ack = 11;                  // everything up to this agent sequence is durably stored
     StopContainers stop = 12;      // containers that must not be running
     Settings settings = 13;
     RequestInventory request_inventory = 14;
@@ -80,7 +82,7 @@ message Settings {
 }
 
 message Inventory {
-  uint64 version = 1;
+  uint64 version = 1;   // another number for another content, also after a restart of the agent
   string hostname = 2;
   string kubernetes_node_name = 3;
   int64 cpu_total_millis = 4;
