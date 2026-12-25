@@ -8,7 +8,7 @@ During implementation, FastAPI generates its own OpenAPI document. CI compares i
 
 | Topic | Rule |
 |---|---|
-| Base path | `/api/v1`. A breaking change needs `/api/v2`. Adding optional fields does not |
+| Base path | `/api/v1`, except for `/healthz` and `/readyz`, which every process serves at the root. A breaking change needs `/api/v2`. Adding optional fields does not |
 | Format | JSON. Job submission also accepts YAML |
 | Identifiers | UUIDv7 |
 | Time | RFC 3339 in UTC |
@@ -83,9 +83,11 @@ Errors follow RFC 9457 (`application/problem+json`):
 | 401 | `NOT_AUTHENTICATED`, `TOKEN_EXPIRED`, `INVALID_CREDENTIALS` |
 | 403 | `NOT_PERMITTED`, `SCOPE_MISSING`, `STALE_ATTEMPT` |
 | 404 | `NOT_FOUND` |
+| 405 | `METHOD_NOT_ALLOWED` |
 | 409 | `IDEMPOTENCY_MISMATCH`, `REQUEST_IN_PROGRESS`, `VERSION_CONFLICT`, `INVALID_STATE`, `NAME_TAKEN`, `CHECKPOINT_IN_USE`, `NODE_NOT_EMPTY` |
 | 422 | `VALIDATION_FAILED`, `EXCEEDS_QUOTA`, `UNSATISFIABLE`, `PRIORITY_NOT_ALLOWED`, `IMAGE_NOT_ALLOWED`, `IMAGE_REJECTED`, `CHECKPOINT_INCOMPLETE`, `GATE_NOT_PASSED`, `BUDGET_EXCEEDED` |
 | 429 | `RATE_LIMITED`, `QUEUE_FULL` |
+| 500 | `INTERNAL_ERROR` |
 | 503 | `NOT_READY`, `DEPENDENCY_UNAVAILABLE` |
 
 `status` and `code` are stable. `title` and `detail` are written for people and may change. Internal details never appear.

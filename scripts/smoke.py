@@ -1,0 +1,213 @@
+"""Starts the stack as a separate project (nexus-smoke, own ports and volumes), checks it and removes it.
+
+Usage: smoke.py [core|events|storage|observe]
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+
+import local
+
+BASE = {name: 41900 + i for i, name in enumerate(local.PORTS)}
+LOG_FIELDS = {"time", "level", "service", "logger", "message", "org_id", "job_id", "attempt_id", "trace_id"}
+failed = 0
+
+
+def check(name: str, test: Callable[[], object]) -> None:
+    global failed
+    try:
+        ok, note = bool(test()), ""
+    except Exception as error:
+        ok, note = False, f"  [{type(error).__name__}: {str(error)[-300:]}]"
+    failed += not ok
+    print(("PASS " if ok else "FAIL ") + name + note, flush=True)
+
+
+def http(service: str, path: str, user: str = "") -> tuple[int, str]:
+    request = urllib.request.Request(f"http://127.0.0.1:{BASE[f'NEXUS_{service}_PORT']}{path}")
+    if user:
+        request.add_header("Authorization", "Basic " + base64.b64encode(user.encode()).decode())
+    try:
+        with urllib.request.urlopen(request, timeout=8) as answer:
+            return answer.status, answer.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode()
+    except OSError:
+        return 0, ""
+
+
+def eventually(test: Callable[[], bool], seconds: float = 20) -> bool:
+    end = time.monotonic() + seconds
+    while not (result := test()) and time.monotonic() < end:
+        time.sleep(0.5)
+    return result
+
+
+def main(profile: str) -> int:
+    problems = [text for state, text in local.memory(profile, running=False) if state == "FAIL"]
+    if problems:
+        print("NOT RUN:", *problems)
+        return 3
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "env"
+        local.env(file)
+        values = local.read_env(file)
+        os.environ.update({k: str(v) for k, v in BASE.items()})
+        compose = ("docker", "compose", "-p", "nexus-smoke", "--env-file", str(file), "--profile", profile)
+
+        def dc(*arguments: str, stdin: str | None = None) -> str:
+            code, out = local.run(*compose, *arguments, stdin=stdin, timeout=120)
+            if code:
+                raise RuntimeError(out[-600:])
+            return out
+
+        try:
+            begin = time.monotonic()
+            up = [*compose, "up", "-d", "--wait", "--wait-timeout", "240", "--quiet-pull"]
+            if subprocess.run(up, cwd=local.ROOT, capture_output=True).returncode:
+                print(
+                    local.run(*compose, "ps", "-a")[1],
+                    local.run(*compose, "logs", "--tail", "15")[1],
+                    sep="\n",
+                )
+                return 1
+            print(f"     healthy after {time.monotonic() - begin:.0f} s, image already built")
+            containers = dc("ps", "-q").split()
+            used = local.run("docker", "stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *containers)[1]
+            print("     " + used.replace("nexus-smoke-", "").replace("\n", "\n     "))
+            limits = local.run("docker", "inspect", "-f", "{{.HostConfig.Memory}}", *containers)[1].split()
+            total = sum(map(int, limits)) / 2**30
+            print(f"     sum of limits {total:.2f} GiB")
+            check(
+                "every container has a limit, in total at most 6 GiB",
+                lambda: "0" not in limits and total <= 6,
+            )
+            platform_checks(dc, values)
+            if profile != "core":
+                check("Kafka stores and returns an event", lambda: kafka(dc))
+            if profile in ("storage", "observe"):
+                check("S3 refuses a request without signature", lambda: http("S3", "/x")[0] == 403)
+            if profile == "observe":
+                observe_checks(values)
+            failure_checks(dc, values)
+        finally:
+            local.run(*compose, "down", "--volumes", "--timeout", "5", timeout=120)
+    print(f"{failed} failed")
+    return int(failed > 0)
+
+
+def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
+    check("api is ready", lambda: http("API", "/readyz")[0] == 200)
+
+    def problem() -> bool:
+        body = json.loads(http("API", "/none")[1])
+        return body["code"] == "NOT_FOUND" and re.fullmatch("[0-9a-f]{32}", body["trace_id"]) is not None
+
+    check("unknown path is a problem with a trace ID", problem)
+    check("processes do not run as root", lambda: dc("exec", "-T", "api", "id", "-u") == "10001")
+    inspect = ("docker", "inspect", "-f", "{{.HostConfig.ReadonlyRootfs}}")
+    check("file system is read-only", lambda: local.run(*inspect, dc("ps", "-q", "api"))[1] == "true")
+    ping = ("exec", "-T", "-e")
+    check("Redis answers with the password", lambda: "PONG" in dc("exec", "-T", "redis", "redis-cli", "ping"))
+    check(
+        "Redis refuses without it",
+        lambda: "NOAUTH" in dc(*ping, "REDISCLI_AUTH=", "redis", "redis-cli", "ping"),
+    )
+    ports = local.run(
+        "docker", "ps", "--filter", "label=com.docker.compose.project=nexus-smoke", "--format", "{{.Ports}}"
+    )[1]
+    check(
+        "ports are bound to this computer only",
+        lambda: "127.0.0.1:" in ports and not re.search(r"0\.0\.0\.0|\[::\]", ports),
+    )
+
+    def seeded() -> bool:
+        """Until migrations exist (G1-T04), the seed is tested against the designed schema in a separate database."""
+        psql = ("exec", "-T", "postgres", "psql", "-U", "nexus_owner", "-qAt", "-v", "ON_ERROR_STOP=1", "-d")
+        dc(*psql, "nexus", "-c", "CREATE DATABASE seed_test")
+        dc(
+            *psql,
+            "seed_test",
+            "-f",
+            "-",
+            stdin=(local.ROOT / "docs/database/schema.sql").read_text(encoding="utf-8"),
+        )
+        sql = (local.ROOT / "infrastructure/seed/local.sql").read_text(encoding="utf-8")
+        tables = ("organizations", "teams", "users", "memberships", "queues")
+        count = "SELECT " + ", ".join(f"(SELECT count(*) FROM nexus.{t})" for t in tables)
+        results = []
+        for _ in range(2):
+            dc(*psql, "seed_test", "-f", "-", stdin=sql)
+            results.append(dc(*psql, "seed_test", "-c", count))
+        if results != ["2|3|7|6|3"] * 2:
+            raise AssertionError(results)
+        return True
+
+    check("seed data fits the schema and can be loaded twice", seeded)
+
+
+def kafka(dc: Callable[..., str]) -> bool:
+    tool = ("exec", "-T", "-e", "KAFKA_HEAP_OPTS=-Xmx128m", "kafka")
+    server = ("--bootstrap-server", "kafka:9092", "--topic", "smoke")
+    dc(*tool, "/opt/kafka/bin/kafka-topics.sh", *server, "--create", "--partitions", "1")
+    dc(*tool, "/opt/kafka/bin/kafka-console-producer.sh", *server, stdin="hello\n")
+    read = ("--from-beginning", "--max-messages", "1", "--timeout-ms", "60000")
+    return "hello" in dc(*tool, "/opt/kafka/bin/kafka-console-consumer.sh", *server, *read)
+
+
+def observe_checks(values: dict[str, str]) -> None:
+    def targets() -> bool:
+        found = json.loads(http("PROMETHEUS", "/api/v1/targets")[1] or '{"data":{"activeTargets":[]}}')
+        states = [t["health"] for t in found["data"]["activeTargets"]]
+        return len(states) == 4 and set(states) == {"up"}
+
+    check("Prometheus reaches Loki, Tempo and Grafana", lambda: eventually(targets, 45))
+    admin = f"admin:{values['NEXUS_GRAFANA_PASSWORD']}"
+    for source in ("prometheus", "loki", "tempo"):
+        path = f"/api/datasources/uid/{source}/health"
+        check(
+            f"Grafana reads {source}",
+            lambda path=path: eventually(lambda: http("GRAFANA", path, admin)[0] == 200),
+        )
+    check("Grafana refuses the default password", lambda: http("GRAFANA", "/api/org", "admin:admin")[0] == 401)
+
+
+def failure_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
+    dc("stop", "postgres")
+    check("database lost: not ready", lambda: eventually(lambda: http("API", "/readyz")[0] == 503))
+    check("database lost: still alive", lambda: http("API", "/healthz")[0] == 200)
+    dc("start", "postgres")
+    check("database back: ready without a restart", lambda: eventually(lambda: http("API", "/readyz")[0] == 200))
+    backend = ("api", "scheduler", "worker")
+    dc("stop", *backend)
+    for service in backend:
+        state = local.run("docker", "inspect", "-f", "{{.State.ExitCode}}", dc("ps", "-aq", service))[1]
+        log = dc("logs", "--no-log-prefix", service)
+        lines = [json.loads(line) for line in log.splitlines()]
+        check(f"{service}: ends by itself with code 0", lambda state=state: state == "0")
+        check(f"{service}: finishes its shutdown", lambda lines=lines: lines[-1]["message"] == "process stopped")
+        check(
+            f"{service}: every log line has all fields",
+            lambda lines=lines: all(x.keys() >= LOG_FIELDS for x in lines),
+        )
+        check(f"{service}: no secret in the log", lambda log=log: not any(v in log for v in values.values()))
+    code, out = local.run("docker", "run", "--rm", "--network", "none", "nexus-backend:dev")
+    expected = "configuration error: NEXUS_DATABASE_URL is required for the api process"
+    check("a missing setting stops the process with a clear message", lambda: (code, out) == (2, expected))
+
+
+if __name__ == "__main__":
+    choice = sys.argv[1] if len(sys.argv) > 1 else "core"
+    if choice not in local.PROFILES:
+        raise SystemExit(f"unknown profile {choice}")
+    raise SystemExit(main(choice))

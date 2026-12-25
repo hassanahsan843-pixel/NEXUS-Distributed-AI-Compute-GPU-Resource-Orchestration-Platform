@@ -125,7 +125,7 @@ TC-CON-03 has already been run against the schema: see the [database design](../
 | TC-GPU-02 | Telemetry idle and under load | Memory and utilization change plausibly, or are marked as unavailable | FR-RES-04 | T3 | 1 |
 | TC-GPU-03 | Container sees exactly its GPU; UUID equals the ledger | Equal | FR-EXE-03 | T3 | 3 |
 | TC-GPU-04 | W2 trains; accuracy target set in a pilot run beforehand | Target reached | FR-TRN-05 | T3 | 4 |
-| TC-GPU-05 | Job uses more than 4 GB | OOM_GPU, advice, GPU free afterwards | FR-EXE-08, FR-INT-01 | T3 | 4 |
+| TC-GPU-05 | Job uses more than 4 GB, with the SDK's memory limit | OOM_GPU, advice, GPU free afterwards | FR-EXE-08, FR-INT-01 | T3 | 4 |
 | TC-GPU-06 | W2 with DDP and NCCL on two GPUs | Completed; both GPUs in use; efficiency measured | FR-DST-01, FR-DST-07 | T4 | 4 |
 | TC-GPU-07 | Two machines with two GPUs each | Completed; efficiency measured | FR-DST-03 | T4 | 6 |
 | TC-GPU-08 | DCGM values compared with the agent's | Within 5% on average | FR-RES-04 | T4 | 4 |

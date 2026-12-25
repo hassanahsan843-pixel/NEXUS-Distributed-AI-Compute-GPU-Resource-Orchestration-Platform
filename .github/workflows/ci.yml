@@ -1,0 +1,51 @@
+# Stages 1 to 6 of the infrastructure specification, section 6. Each step is a task that also runs locally.
+name: CI
+
+on:
+  pull_request:
+  push: { branches: [main] }
+
+permissions: { contents: read }
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 1 fast, tasks: lint secrets, minutes: 10 }
+          - { name: 2 unit, tasks: test, minutes: 10 }
+          - { name: 3 contract, tasks: contract schema, minutes: 10 }
+          - { name: 4 integration, tasks: "test:integration PROFILE=observe", minutes: 20 }
+          - { name: 5 security code, tasks: "security:code security:packages", minutes: 10 }
+          - { name: 5 security image, tasks: "security:image", minutes: 15 }
+          - { name: 6 build, tasks: sbom, minutes: 15, artifact: dist/sbom.cdx.json }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with: { version: 3.55.0 }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { version: 0.13.7, enable-cache: false }
+      - run: task ${{ matrix.tasks }}
+      - if: matrix.artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: sbom, path: "${{ matrix.artifact }}", if-no-files-found: error }
+
+  # The one check that branch protection has to require.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULT" = success
+        env: { RESULT: "${{ needs.check.result }}" }

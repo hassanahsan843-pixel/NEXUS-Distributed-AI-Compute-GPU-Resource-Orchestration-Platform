@@ -1,6 +1,6 @@
 # NEXUS Deployment Guide
 
-> **Status:** this guide defines how installation has to work. The commands exist once their generation is delivered. Each generation ends with someone following the guide from a clean clone.
+> **Status 2026-12-25:** sections 1 and 2 work, except for what is marked. The other sections define how installation has to work; their commands exist once their generation is delivered. Each generation ends with someone following the guide from a clean clone.
 
 ## 1. Requirements
 
@@ -10,7 +10,7 @@
 | Git | 2.56 | Gen 0 |
 | uv, with Python 3.13 | 0.13.7; Python 3.13.18 | Gen 0 |
 | Node.js | 26.13 | Gen 1 |
-| Task (`go-task`) | to install | Gen 0 |
+| Task (`go-task`) | 3.55 | Gen 0 |
 | kind, kubectl, Helm | 0.33, 1.36, 4.3 | Gen 3 |
 | Go | 1.27 | Gen 3 |
 | k6 | 2.4 | Gen 2 |
@@ -33,14 +33,16 @@ task doctor
 task up
 ```
 
-`doctor` checks tools, free memory, free ports and the GPU. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. Then open http://localhost:41000. The administrator's email and first password are printed once and must be changed at first login.
+`doctor` checks tools, free memory, swap, load, free ports and the GPU. `up` runs it first and does not start if something would fail. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. Migrations come with G1-T04; until then the seed data is skipped. Then open http://localhost:41000. The administrator's email and first password are printed once and must be changed at first login.
 
 | Command | Effect |
 |---|---|
 | `task up PROFILE=observe` | Adds events, storage and monitoring |
-| `task sim NODES=20` | Starts simulated agents with the reference profile |
+| `task ps`, `task logs` | State and logs of the services |
+| `task sim NODES=20` (G1-T11) | Starts simulated agents with the reference profile |
 | `task test` | Unit tests |
-| `task test:integration` | Tests with real services in containers |
+| `task check` | Everything a change must pass before a commit |
+| `task test:integration PROFILE=events` | Tests the running platform as a separate project |
 | `task down` | Stops everything, keeps data |
 | `task reset` | Deletes NEXUS's own volumes after confirmation |
 
@@ -126,6 +128,8 @@ Without step 3, containers that started after the backup would be unknown, and t
 | Port in use | `task doctor` names the program; change the port in `.env` |
 | Containers stop with code 137 | Not enough memory; stop other projects or use a smaller profile |
 | GPU not visible | `nvidia-smi` in Windows first, then `task gpu:check`; update the driver or WSL |
+| "An Application Control policy has blocked this file" | Windows blocks programs in `.venv`. Use `task lint` and `task test`, which run the tools in a container |
+| Docker cannot resolve names (`dns error`, `i/o timeout`), but Windows can | Restart Docker Desktop. This stops the containers of all projects |
 | Node stays REGISTERING | Certificate or time problem: see the agent log |
 | Job stays QUEUED | Open the job: the reason is stated for each node |
 | Paths such as `C:/Program Files/Git/...` in an error | Git Bash rewrote a container path; set `MSYS_NO_PATHCONV=1` or use PowerShell |

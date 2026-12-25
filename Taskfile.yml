@@ -1,0 +1,109 @@
+# Every task works in PowerShell and on Linux: only Docker and Python (through uv) are called.
+version: "3"
+silent: true
+
+vars:
+  PROFILE: '{{.PROFILE | default "core"}}'
+  PY: uv run --no-project --quiet python
+  COMPOSE: docker compose
+  UV_IMAGE: ghcr.io/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+  # Linux container: Windows application control can block programs in .venv, and the backend runs on Linux.
+  DEV: >-
+    docker run --rm --memory 1500m --cpus 4 -v "{{.ROOT_DIR}}:/repo" -w /repo/backend
+    -v nexus-dev-venv:/venv -v nexus-dev-cache:/cache -e UV_PROJECT_ENVIRONMENT=/venv -e UV_CACHE_DIR=/cache -e UV_HTTP_TIMEOUT=120
+    -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/tmp/coverage -e RUFF_CACHE_DIR=/cache/ruff -e MYPY_CACHE_DIR=/cache/mypy
+    -e PYTHONPATH=/repo/backend/src -e UV_NO_INSTALL_PROJECT=1 {{.UV_IMAGE}} uv run --quiet --locked
+
+  GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  SEMGREP: semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
+  TRIVY: >-
+    docker run --rm --memory 2g -v "{{.ROOT_DIR}}:/repo" -v nexus-dev-trivy:/root/.cache
+    aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 --quiet
+  GATE: --severity HIGH,CRITICAL --exit-code 1
+  REVISION: { sh: git rev-parse --short HEAD }
+
+tasks:
+  default: { desc: List all tasks, cmds: [task --list] }
+
+  # ---- local platform
+  env: { desc: Create .env with random secrets if it is missing, cmds: ["{{.PY}} scripts/local.py env"] }
+  doctor:
+    desc: "Check tools, memory, ports and GPU (PROFILE=core|events|storage|observe)"
+    cmds: ["{{.PY}} scripts/local.py doctor {{.PROFILE}}"]
+  up:
+    desc: "Start the platform and wait until it is healthy (PROFILE=core|events|storage|observe)"
+    deps: [env]
+    cmds:
+      - "{{.PY}} scripts/local.py doctor {{.PROFILE}}"
+      - task: build
+      - "{{.COMPOSE}} --profile {{.PROFILE}} up --detach --wait --wait-timeout 240 --quiet-pull"
+      - "{{.PY}} scripts/local.py seed"
+      - echo "NEXUS is running. API http://localhost:41001/readyz (default port; the console follows in G1-T14)"
+  down: { desc: "Stop everything, keep the data", deps: [env], cmds: ["{{.COMPOSE}} --profile observe down"] }
+  reset:
+    desc: Delete the containers and data of NEXUS, nothing else
+    deps: [env]
+    prompt: "This deletes the local NEXUS database and all other nexus_ volumes for good. Continue?"
+    cmds: ["{{.COMPOSE}} --profile observe down --volumes"]
+  seed: { desc: Load the example data again, cmds: ["{{.PY}} scripts/local.py seed"] }
+  ps: { desc: Show the state of the services, deps: [env], cmds: ["{{.COMPOSE}} --profile observe ps"] }
+  logs: { desc: Follow the logs, deps: [env], cmds: ["{{.COMPOSE}} --profile observe logs --follow --tail 50"] }
+
+  # ---- checks. GitHub runs the same tasks, so a result here is a result there (infrastructure specification, section 6)
+  check: { desc: "Stages 1 to 3: everything a change must pass before a commit", cmds: [task: lint, task: test, task: contract] }
+  lint:
+    desc: "Stage 1: format, lint, types, module boundaries"
+    cmds:
+      - >-
+        {{.DEV}} sh -c 'f="../scripts/local.py ../scripts/smoke.py ../scripts/test_local.py ../scripts/check_docs.py";
+        ruff format --check . $f & a=$!; ruff check . $f & b=$!; mypy & c=$!; lint-imports & d=$!;
+        r=0; for p in $a $b $c $d; do wait $p || r=1; done; exit $r'
+  format:
+    desc: Format the code and apply safe fixes
+    cmds: ["{{.DEV}} sh -c 'f=\"../scripts/local.py ../scripts/smoke.py ../scripts/test_local.py ../scripts/check_docs.py\"; ruff check -q --fix . $f; ruff format . $f'"]
+  secrets:
+    desc: "Stage 1: search all commits for secrets"
+    cmds: ['docker run --rm --network none -v "{{.ROOT_DIR}}:/repo:ro" {{.GITLEAKS}} git /repo --no-banner --redact']
+  test:
+    desc: "Stage 2: unit tests"
+    cmds: ["{{.DEV}} pytest --cov --cov-report=term-missing:skip-covered tests ../scripts/test_local.py"]
+  contract:
+    desc: "Stage 3: API and worker contracts, agreement of the documents"
+    cmds:
+      - >-
+        {{.DEV}} sh -c 'openapi-spec-validator ../docs/api/openapi.yaml &&
+        python -m grpc_tools.protoc -I ../docs/api --descriptor_set_out=/dev/null ../docs/api/worker.proto && echo "worker.proto: OK" &&
+        python ../scripts/check_docs.py --check'
+  schema: { desc: "Stage 3: guarantees of the database schema, with contention", cmds: [bash docs/database/verify.sh] }
+  test:integration:
+    desc: "Stage 4: the running platform (PROFILE=core|events|storage|observe)"
+    deps: [build]
+    cmds: ["{{.PY}} scripts/smoke.py {{.PROFILE}}"]
+  security: { desc: "Stage 5: code, packages, configuration, image and licences", cmds: [task: "security:code", task: "security:packages", task: "security:image"] }
+  security:code:
+    desc: "Stage 5: search the code for dangerous patterns"
+    cmds:
+      - >-
+        docker run --rm --memory 2g -v "{{.ROOT_DIR}}:/src:ro" -w /src {{.SEMGREP}} semgrep scan --quiet --metrics off --error --severity ERROR
+        --config p/python --config p/dockerfile --config p/github-actions backend scripts infrastructure .github docker-compose.yml
+  security:packages:
+    desc: "Stage 5: locked packages and configuration files"
+    cmds:
+      - '{{.TRIVY}} fs --scanners vuln {{.GATE}} /repo/backend'
+      - '{{.TRIVY}} config {{.GATE}} /repo/infrastructure'
+  security:image:
+    desc: "Stage 5: the image, its secrets and the licences of its Python packages"
+    deps: [build]
+    cmds:
+      - '{{.PY}} scripts/local.py export'
+      - '{{.TRIVY}} image --input /repo/dist/image.tar --scanners vuln,secret --ignore-unfixed {{.GATE}}'
+      - '{{.TRIVY}} image --input /repo/dist/image.tar --scanners license --pkg-types library {{.GATE}}'
+  build:
+    desc: "Stage 6: build the image"
+    cmds: ["docker build --quiet --file infrastructure/docker/backend.Dockerfile --build-arg REVISION={{.REVISION}} --tag nexus-backend:dev backend"]
+  sbom:
+    desc: "Stage 6: list of all packages in the image, in dist/"
+    deps: [build]
+    cmds:
+      - '{{.PY}} scripts/local.py export'
+      - '{{.TRIVY}} image --input /repo/dist/image.tar --format cyclonedx --output /repo/dist/sbom.cdx.json'

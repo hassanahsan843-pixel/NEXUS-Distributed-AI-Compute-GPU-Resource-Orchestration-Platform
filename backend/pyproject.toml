@@ -1,0 +1,51 @@
+[project]
+name = "nexus-backend"
+version = "0.1.0.dev0"
+description = "NEXUS control plane: api, scheduler and worker processes"
+requires-python = "==3.13.*"
+dependencies = [
+  "asyncpg",
+  "fastapi",
+  "pydantic-settings",
+  "sqlalchemy[asyncio]",
+  "uvicorn",
+]
+
+[dependency-groups]
+dev = ["grpcio-tools", "httpx", "import-linter", "mypy", "openapi-spec-validator", "pytest", "pytest-asyncio", "pytest-cov", "pyyaml", "ruff", "types-pyyaml", "asyncpg-stubs"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nexus"]
+
+[tool.ruff]
+line-length = 110
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "RUF", "PT", "SIM"]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q --strict-markers"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["nexus"]
+branch = true
+
+# LLD section 1. Domain modules are added between gateway and platform when they are created.
+[tool.importlinter]
+root_package = "nexus"
+[[tool.importlinter.contracts]]
+name = "Processes, then gateway, then platform"
+type = "layers"
+layers = ["nexus.main_api | nexus.main_scheduler | nexus.main_worker", "nexus.gateway", "nexus.platform"]

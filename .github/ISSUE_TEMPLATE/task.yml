@@ -1,0 +1,11 @@
+name: Task
+description: A task from the backlog
+body:
+  - type: input
+    id: task
+    attributes: { label: Backlog ID, placeholder: G1-T01 }
+    validations: { required: true }
+  - type: textarea
+    id: done
+    attributes: { label: Done when, description: Requirement IDs and the tests that prove them }
+    validations: { required: true }

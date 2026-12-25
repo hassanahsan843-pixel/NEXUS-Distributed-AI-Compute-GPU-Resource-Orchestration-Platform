@@ -111,8 +111,8 @@ No calendar dates are given. They depend on the available hours per week and a d
 |---|---|---|---|---|---|
 | R-01 | The scope is too large | High | Unfinished project | Every generation is presentable; cut L3, then L2; Level 1 ends with Gen 5 | A generation takes more than twice its estimate |
 | R-02 | No access to several GPUs | Medium | No proof for DDP | Decide OD-1 early; three prepared sessions; cost alert | Not decided when Gen 3 ends |
-| R-03 | GPU does not work in kind on WSL2 | High | T3 not through Kubernetes | Spike S-02 with two fallbacks | Spike result |
-| R-04 | Memory of the laptop | High | Unstable tests | Profiles, `doctor`, stop other projects, full tests in CI | Exit code 137 |
+| R-03 | An update of Docker Desktop, the driver or the device plugin breaks the GPU in kind on WSL2. It works today (S-02) | Low | T3 not through Kubernetes | Fixed versions; rerun `spikes/s02_run.sh` after updates; `DockerExecutor` as fallback | Node no longer reports a GPU |
+| R-04 | Memory of the laptop | High | Unstable tests | Profiles, `doctor`, stop other projects, full tests in CI. Happened once in S-04 | Exit code 137; swap full; load above the number of CPUs |
 | R-05 | Subtle errors in allocation or recovery | Medium | Double allocation, lost work | Database rules, property tests, fault hooks, chaos tests | Drift metric above 0 |
 | R-06 | NEXUS policy is not better than simple ones | Medium | Weak Demo 4 | Honest method, ablation, mixed clusters, one revision | First comparison in Gen 2 |
 | R-07 | Too little data for prediction | High | Weak models | Profiling sweep, analytic fallback, gates; a negative result is valid | Fewer than 300 records |
@@ -151,4 +151,5 @@ Each demo has a script, a reset command and a recording as reserve.
 
 1. Read the SRS, especially section 10, and the 22 decision records.
 2. Answer OD-1 to OD-5. Defaults apply where there is no answer.
-3. Start generation 0 with the spikes S-01 to S-05. They need no further decisions.
+3. Finish generation 0. The [spike results](../architecture/spike-results.md) are recorded; open are the combined memory test of S-04, the approval of the documents (G0-T01), and the licence and branch protection (G0-T02).
+4. Continue generation 1: G1-T04 is next. G1-T01 to G1-T03 are done.

@@ -10,6 +10,8 @@ Each row becomes one GitHub issue. The [master plan](master-plan.md) explains or
 
 A spike answers one question with throwaway code. Its result is a short note and, if needed, a changed ADR.
 
+**Status 2026-12-24:** G0-T03, G0-T04, G0-T05 and G0-T07 are done. G0-T06 is partly done: the combined test needs a machine without other projects running. G0-T08 is done: version table, Python 3.13 and `backend/uv.lock`. G0-T02 is partly done: the licence and the protection of `main` are open, and G0-T01 waits for approval of the documents. See the [spike results](../architecture/spike-results.md).
+
 | ID | Task | Depends on | Covers | Size | Result |
 |---|---|---|---|---|---|
 | G0-T01 | Approve the documents, answer OD-1 to OD-5, set ADRs to Accepted | — | — | S | Baseline 1.0 |
@@ -22,6 +24,8 @@ A spike answers one question with throwaway code. Its result is a short note and
 | G0-T08 | Fix all versions after the spikes; `uv` lock, Python 3.13, PyTorch image | G0-T03, G0-T04, G0-T05, G0-T06, G0-T07 | — | S | Version table |
 
 ## Generation 1. Foundation
+
+**Status 2026-12-25:** G1-T01 to G1-T03 are done. The seed data is tested against the schema and is loaded from G1-T04 on. G1-T03 runs on GitHub: [the correct change is green](https://github.com/hassanahsan843-pixel/NEXUS-Distributed-AI-Compute-GPU-Resource-Orchestration-Platform/actions/runs/51665143414), and in [a deliberately faulty pull request](https://github.com/hassanahsan843-pixel/NEXUS-Distributed-AI-Compute-GPU-Resource-Orchestration-Platform/pull/2) the [six faulty stages were red, each for its planted fault](https://github.com/hassanahsan843-pixel/NEXUS-Distributed-AI-Compute-GPU-Resource-Orchestration-Platform/actions/runs/51665371395). Since then `main` accepts changes only through a pull request with a green "CI passed" check, also from administrators; GitHub [refused to merge a faulty pull request](https://github.com/hassanahsan843-pixel/NEXUS-Distributed-AI-Compute-GPU-Resource-Orchestration-Platform/pull/3), so TC-E2E-04 passes.
 
 | ID | Task | Depends on | Covers | Size | Result |
 |---|---|---|---|---|---|

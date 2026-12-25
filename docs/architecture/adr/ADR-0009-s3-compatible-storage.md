@@ -19,3 +19,5 @@ The last MinIO image: unpatched. Rebuilds by third parties: unclear origin. MinI
 ## Consequences
 
 This departs from the blueprint and needs confirmation (OD-2). A contract test runs against every supported store, so going back is a configuration change. No correctness rule depends on a store-specific feature.
+
+Spike S-05 confirmed the needed operations with SeaweedFS 4.59. Clients must set signature version 4, or signed part uploads fail ([results](../spike-results.md#s-05-object-storage)).

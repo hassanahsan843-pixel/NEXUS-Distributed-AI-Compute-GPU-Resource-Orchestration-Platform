@@ -1,0 +1,5 @@
+# Developer tools: they call docker and git, and print.
+extend = "../backend/pyproject.toml"
+line-length = 120
+[lint]
+extend-ignore = ["S", "RUF001"]

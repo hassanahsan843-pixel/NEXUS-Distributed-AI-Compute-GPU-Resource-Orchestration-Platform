@@ -1,0 +1,21 @@
+name: Bug
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes: { value: "Do not report security problems or paste secrets here: issues are public." }
+  - type: textarea
+    id: steps
+    attributes: { label: Steps to reproduce }
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes: { label: Expected and actual result }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version or commit, and tier (T0 to T4) }
+    validations: { required: true }
+  - type: input
+    id: trace
+    attributes: { label: Trace ID, if there is one }

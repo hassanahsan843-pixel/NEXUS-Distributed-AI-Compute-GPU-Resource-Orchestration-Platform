@@ -1,0 +1,28 @@
+# NVIDIA device plugin on a kind worker under WSL2. The driver files come from /usr/lib/wsl.
+apiVersion: v1
+kind: Pod
+metadata: { name: nvidia-device-plugin, namespace: kube-system }
+spec:
+  nodeSelector: { nexus.dev/gpu: "true" }
+  automountServiceAccountToken: false
+  containers:
+    - name: plugin
+      image: nvcr.io/nvidia/k8s-device-plugin:v0.20.2
+      imagePullPolicy: Never
+      securityContext: { privileged: true }
+      env:
+        - { name: LD_LIBRARY_PATH, value: /usr/lib/wsl/lib }
+        - { name: DEVICE_LIST_STRATEGY, value: cdi-cri }
+        - { name: DEVICE_ID_STRATEGY, value: uuid }
+        - { name: FAIL_ON_INIT_ERROR, value: "true" }
+        - { name: NVIDIA_CDI_HOOK_PATH, value: /usr/bin/nvidia-cdi-hook }
+      volumeMounts:
+        - { name: wsl, mountPath: /usr/lib/wsl, readOnly: true }
+        - { name: plugins, mountPath: /var/lib/kubelet/device-plugins }
+        - { name: cdi, mountPath: /var/run/cdi }
+        - { name: dxg, mountPath: /dev/dxg }
+  volumes:
+    - { name: wsl, hostPath: { path: /usr/lib/wsl } }
+    - { name: plugins, hostPath: { path: /var/lib/kubelet/device-plugins } }
+    - { name: cdi, hostPath: { path: /var/run/cdi, type: DirectoryOrCreate } }
+    - { name: dxg, hostPath: { path: /dev/dxg } }
