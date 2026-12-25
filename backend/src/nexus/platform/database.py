@@ -6,10 +6,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from nexus.platform.config import Settings
 
 
-def create_engine(settings: Settings) -> AsyncEngine:
-    """Does not connect yet, so a process also starts while the database is away."""
+def create_engine(settings: Settings, *, system: bool = False) -> AsyncEngine:
+    """Does not connect yet, so a process also starts while the database is away.
+
+    `system` gives the api its second role, which sees all tenants. Only the identity module may use it.
+    """
+    url = settings.database_direct_url if system else settings.database
+    if url is None:
+        raise ValueError("the system role is not configured")
     return create_async_engine(
-        settings.database.get_secret_value(),
+        url.get_secret_value(),
         pool_size=settings.database_pool_size,
         max_overflow=0,
         pool_timeout=5,

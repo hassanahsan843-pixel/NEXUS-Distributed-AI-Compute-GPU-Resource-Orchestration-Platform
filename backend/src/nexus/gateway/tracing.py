@@ -51,15 +51,18 @@ class TraceMiddleware:
             finally:
                 route = getattr(scope.get("route"), "path", None)
                 level = logging.DEBUG if scope["path"] in _QUIET and status < 400 else logging.INFO
+                principal = scope.get("state", {}).get("principal")
+                org = principal.org_id if principal else None
                 # The query string is left out, because it can hold tokens.
-                log.log(
-                    level,
-                    "request",
-                    extra={
-                        "method": scope["method"],
-                        "path": scope["path"],
-                        "route": route,
-                        "status": status,
-                        "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-                    },
-                )
+                with log_context(org_id=str(org) if org else None):
+                    log.log(
+                        level,
+                        "request",
+                        extra={
+                            "method": scope["method"],
+                            "path": scope["path"],
+                            "route": route,
+                            "status": status,
+                            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                        },
+                    )

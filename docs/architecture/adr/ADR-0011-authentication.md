@@ -18,4 +18,4 @@ An external identity server from day one: correct for a company, but heavy here 
 
 ## Consequences
 
-Roles are read from the database on each request (cached for up to 30 seconds) and not from the token, so removing a role takes effect quickly.
+Session, account and membership are read from the database on each request and not from the token, so a logout or a removed membership takes effect at once. This costs one short query per request. A cache of up to 30 seconds is allowed for roles if measurements require it, but never for the session (FR-IAM-01).

@@ -12,6 +12,7 @@ from nexus.gateway import problems
 from nexus.gateway.tracing import TraceMiddleware
 from nexus.platform.errors import FieldError, NotReady
 from nexus.platform.health import Health
+from nexus.platform.http import problems as problem_answers
 
 
 class HealthStatus(BaseModel):
@@ -35,7 +36,7 @@ def create_app(*, health: Health, engine: AsyncEngine) -> FastAPI:
     app = FastAPI(title="NEXUS API", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     problems.install(app)
     app.add_middleware(TraceMiddleware)
-    unavailable: dict[int | str, dict[str, object]] = {503: {"model": problems.Problem}}
+    unavailable = problem_answers(503)
 
     @app.get(
         "/healthz",

@@ -1,5 +1,5 @@
 -- Example data for local use: two organizations, their teams, queues and one person per role. Can be run repeatedly.
--- People are PENDING without a password. G1-T06 gives the administrator a first password.
+-- People are PENDING without a password. `task up` gives the administrator a temporary one, `task password` the others.
 BEGIN;
 SET LOCAL search_path = nexus, public;
 

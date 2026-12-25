@@ -11,7 +11,7 @@ BEGIN
     INSERT INTO memberships (org_id, user_id, team_id, role_id) VALUES (o, u, t, 'ML_ENGINEER');
     INSERT INTO invitations (org_id, email, role_id, token_hash, invited_by, expires_at)
       VALUES (o, 'x@example.test', 'VIEWER', s::bytea, u, now());
-    INSERT INTO sessions (user_id, refresh_hash, expires_at) VALUES (u, s::bytea, now());
+    INSERT INTO sessions (user_id, refresh_hash, family_hash, expires_at) VALUES (u, s::bytea, s::bytea, now());
     INSERT INTO api_keys (org_id, user_id, name, prefix, secret_hash, scopes) VALUES (o, u, 'k', s, s::bytea, '{x}');
     INSERT INTO audit_logs (org_id, actor_type, actor_id, action, outcome) VALUES (o, 'USER', s, 'x', 'SUCCESS');
     INSERT INTO node_pools (org_id, name) VALUES (o, 'pool-' || s) RETURNING id INTO p;

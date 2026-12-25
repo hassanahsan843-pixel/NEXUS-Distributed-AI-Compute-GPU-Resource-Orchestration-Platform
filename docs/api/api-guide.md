@@ -1,6 +1,6 @@
 # NEXUS API Guide
 
-The contract is [openapi.yaml](openapi.yaml) (121 operations). This guide explains the rules that apply to all of them. Worker messages are in [worker.proto](worker.proto), events in [events.md](events.md).
+The contract is [openapi.yaml](openapi.yaml) (122 operations). This guide explains the rules that apply to all of them. Worker messages are in [worker.proto](worker.proto), events in [events.md](events.md).
 
 During implementation, FastAPI generates its own OpenAPI document. CI compares it with the contract and fails on any difference that was not agreed.
 
@@ -13,7 +13,7 @@ During implementation, FastAPI generates its own OpenAPI document. CI compares i
 | Identifiers | UUIDv7 |
 | Time | RFC 3339 in UTC |
 | Units | CPU in thousandths of a core, memory in bytes, money in millionths of the currency unit. A job specification uses readable values such as `32Gi` |
-| Organization | Taken from the access token or API key. A user in several organizations chooses one when requesting a token. Super Admins may set `X-Org-Id`; this is audited |
+| Organization | Taken from the access token or API key. A user in several organizations chooses one with `org_id` at login or refresh; the session keeps the choice. `GET /me` lists them. Super Admins may set `X-Org-Id`; this is audited |
 | Lists | `limit` and `cursor`. A page has `items` and `next_cursor`. No total count, because it is expensive |
 | Changes | `If-Match` with the ETag for queues and quotas. A mismatch returns 409 |
 | Repeatable requests | `Idempotency-Key` on creation; required when submitting a job. The same key with a different body returns 409 `IDEMPOTENCY_MISMATCH`. Keys last 24 hours. An answer with a secret that is shown only once is not stored |
@@ -28,7 +28,13 @@ During implementation, FastAPI generates its own OpenAPI document. CI compares i
 | Workload | Attempt token, valid only for `/workload/*` and one attempt |
 | Agent | Client certificate, gRPC only |
 
-If an old refresh token is used again, the whole session is revoked, because the token may have been stolen.
+If an old refresh token is used again, the whole session is revoked, because the token may have been stolen. This holds for every earlier token of the session. So two tabs must not refresh at the same moment; the console coordinates this.
+
+A session ends after 7 days without a refresh, and 30 days after the login at the latest. Every request checks the session in the database, so a logout, a disabled account or a removed membership takes effect at once.
+
+After the fifth wrong password in a row an account is locked for 1 minute, then twice as long each time, at most 15 minutes. The answer is the same `INVALID_CREDENTIALS` for a wrong password, an unknown address, a locked and a disabled account. Registration does tell whether an address is taken; the limit per address slows down such a search.
+
+An account with a temporary password has the status `PENDING`. Until the password is changed with `POST /me/password`, only `GET /me` and logout work; everything else returns 403 `PASSWORD_CHANGE_REQUIRED`.
 
 ## 3. Permission matrix
 
@@ -81,7 +87,7 @@ Errors follow RFC 9457 (`application/problem+json`):
 |---|---|
 | 400 | `MALFORMED_REQUEST`, `INVALID_CURSOR` |
 | 401 | `NOT_AUTHENTICATED`, `TOKEN_EXPIRED`, `INVALID_CREDENTIALS` |
-| 403 | `NOT_PERMITTED`, `SCOPE_MISSING`, `STALE_ATTEMPT` |
+| 403 | `NOT_PERMITTED`, `PASSWORD_CHANGE_REQUIRED`, `SCOPE_MISSING`, `STALE_ATTEMPT` |
 | 404 | `NOT_FOUND` |
 | 405 | `METHOD_NOT_ALLOWED` |
 | 409 | `IDEMPOTENCY_MISMATCH`, `REQUEST_IN_PROGRESS`, `VERSION_CONFLICT`, `INVALID_STATE`, `NAME_TAKEN`, `CHECKPOINT_IN_USE`, `NODE_NOT_EMPTY` |
@@ -96,11 +102,16 @@ Errors follow RFC 9457 (`application/problem+json`):
 
 | Scope | Default |
 |---|---|
-| Login, per account and per address | 10 per minute |
+| Login and registration, per address; login and password change, per account | 10 per minute |
+| Refresh, per address | 60 per minute |
 | Reads, per user or key | 600 per minute |
 | Changes, per user or key | 120 per minute |
 | Job submission, per organization | 300 per minute, bursts of 100 |
 | Training metrics, per attempt | 60 requests per minute, at most 500 points each |
+
+A caller may use the whole minute at once; after that, requests become free evenly. While Redis is away, each process counts for itself, and a login is refused after 3 attempts per minute.
+
+A query that is not valid returns 400, a body 422, and an ID of the wrong form 404.
 
 Demo and load tests use their own configured limits and state them in the report.
 

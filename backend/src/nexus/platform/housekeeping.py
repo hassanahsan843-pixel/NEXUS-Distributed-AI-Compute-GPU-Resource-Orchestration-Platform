@@ -23,6 +23,11 @@ EXPIRED = {
         "SELECT ctid FROM nexus.idempotency_keys WHERE created_at < now() - interval '24 hours'"
         " LIMIT :batch FOR UPDATE SKIP LOCKED))"
     ),
+    "sessions": text(
+        "DELETE FROM nexus.sessions WHERE ctid = ANY (ARRAY("
+        "SELECT ctid FROM nexus.sessions WHERE least(expires_at, revoked_at) < now() - interval '30 days'"
+        " LIMIT :batch FOR UPDATE SKIP LOCKED))"
+    ),
 }
 BATCH = 5000
 LOCK = 0x4E584850

@@ -8,12 +8,14 @@ from collections.abc import Callable, Sequence
 import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from nexus.gateway.api import install_api
 from nexus.gateway.app import create_app
 from nexus.platform.config import Service, Settings, load_settings
 from nexus.platform.database import create_engine, ping
-from nexus.platform.health import Health
+from nexus.platform.health import Check, Health
 from nexus.platform.logging import configure_logging
 from nexus.platform.loops import Loop
+from nexus.platform.ratelimit import RateLimiter, connect
 
 log = logging.getLogger(__name__)
 LoopFactory = Callable[[AsyncEngine], Sequence[Loop]]
@@ -22,14 +24,24 @@ LoopFactory = Callable[[AsyncEngine], Sequence[Loop]]
 async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
     engine = create_engine(settings)
     loops = loop_factory(engine)
+    ready: dict[str, Check] = {"database": lambda: ping(engine)}
+    system = limiter = None
+    if settings.service == "api" and settings.redis_url:
+        system = login = create_engine(settings, system=True)
+        ready["login_database"] = lambda: ping(login)
+        # Redis is not checked: without it the limits apply per process (ADR-0020).
+        limiter = RateLimiter(connect(settings.redis_url.get_secret_value()))
     health = Health(
-        ready={"database": lambda: ping(engine)},
+        ready=ready,
         alive={loop.name: lambda loop=loop: loop.is_fresh(settings.loop_stale_seconds) for loop in loops},
         timeout=settings.readiness_timeout_seconds,
     )
+    app = create_app(health=health, engine=engine)
+    if system and limiter:
+        install_api(app, settings, engine, system, limiter)
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(health=health, engine=engine),
+            app,
             host=settings.host,
             port=settings.port,
             log_config=None,
@@ -56,6 +68,9 @@ async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         await engine.dispose()
+        if system and limiter:
+            await system.dispose()
+            await limiter.close()
         log.info("process stopped")
 
 

@@ -142,6 +142,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         used = "SELECT DISTINCT application_name || '=' || usename FROM pg_stat_activity"
         return set(dc(*psql, "-c", used + " WHERE application_name LIKE 'nexus-%'").split()) == {
             "nexus-api=nexus_api",
+            "nexus-api=nexus_system",  # login only
             "nexus-scheduler=nexus_system",
             "nexus-worker=nexus_system",
         }
@@ -162,6 +163,42 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
 
     check("seed data can be loaded twice", seeded)
 
+    def login() -> bool:
+        """The way of a new installation: temporary password, login, own password. Then without Redis."""
+        admin = ("exec", "-T", "api", "python", "-m", "nexus.main_admin", "admin@nexus.example")
+        found = re.search(r"password: (\S+)", dc(*admin))
+        if not found or "already" not in dc(*admin):
+            raise AssertionError("no temporary password, or a second one")
+        values["temporary password"], new = found[1], "smoke test horse battery"
+
+        def post(path: str, body: dict[str, str], token: str = "") -> tuple[int, dict[str, str]]:
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+            address = f"http://127.0.0.1:{BASE['NEXUS_API_PORT']}/api/v1{path}"
+            request = urllib.request.Request(address, json.dumps(body).encode(), headers)
+            try:
+                with urllib.request.urlopen(request, timeout=15) as answer:
+                    return answer.status, json.loads(answer.read() or "{}")
+            except urllib.error.HTTPError as error:
+                return error.code, json.loads(error.read())
+
+        who = {"email": "admin@nexus.example"}
+        code, first = post("/auth/login", who | {"password": found[1]})
+        if code != 200:
+            raise AssertionError(first)
+        change = {"current_password": found[1], "new_password": new}
+        codes = [post("/me/password", change, first["access_token"])[0]]
+        codes.append(post("/auth/login", who | {"password": found[1]})[0])
+        dc("stop", "redis")
+        try:
+            codes += [post("/auth/login", who | {"password": new})[0] for _ in range(4)]
+        finally:
+            dc("start", "redis")
+        if codes != [204, 401, 200, 200, 200, 429]:
+            raise AssertionError(codes)
+        return http("API", "/api/v1/me")[0] == 401
+
+    check("the administrator logs in, also while Redis is away", login)
+
     def delivered() -> bool:
         event = (
             "INSERT INTO nexus.outbox_events (topic, partition_key, type, payload)"
@@ -176,7 +213,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
     check(
         "migrating again changes nothing",
         lambda: (
-            '"schema_version": "0001"' in dc("run", "--rm", "migrate")
+            '"schema_version": "0002"' in dc("run", "--rm", "migrate")
             and dc(*psql, "-c", "SELECT count(*) FROM nexus.organizations") == "2"
         ),
     )

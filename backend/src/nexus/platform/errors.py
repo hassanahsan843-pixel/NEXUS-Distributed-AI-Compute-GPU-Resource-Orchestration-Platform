@@ -1,6 +1,6 @@
 """Errors with a stable code. The gateway turns them into problem responses (API guide, section 4)."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 
@@ -22,6 +22,59 @@ class NexusError(Exception):
         super().__init__(detail or self.title)
         self.detail = detail
         self.errors = tuple(errors)
+        self.headers: Mapping[str, str] = {}
+
+
+class NotAuthenticated(NexusError):
+    status = 401
+    code = "NOT_AUTHENTICATED"
+    title = "Log in first"
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(detail)
+        self.headers = {"WWW-Authenticate": "Bearer"}
+
+
+class TokenExpired(NotAuthenticated):
+    code = "TOKEN_EXPIRED"
+    title = "The access token has expired"
+
+
+class PasswordChangeRequired(NexusError):
+    status = 403
+    code = "PASSWORD_CHANGE_REQUIRED"
+    title = "Choose your own password first"
+
+
+class NotFound(NexusError):
+    status = 404
+    code = "NOT_FOUND"
+    title = "Not found"
+
+
+class InvalidCursor(NexusError):
+    status = 400
+    code = "INVALID_CURSOR"
+    title = "The cursor is not valid"
+
+
+class ValidationFailed(NexusError):
+    status = 422
+    code = "VALIDATION_FAILED"
+    title = "Some values are not valid"
+
+    def __init__(self, field: str, message: str, code: str = "VALIDATION_FAILED") -> None:
+        super().__init__(errors=[FieldError(field, code, message)])
+
+
+class RateLimited(NexusError):
+    status = 429
+    code = "RATE_LIMITED"
+    title = "Too many requests"
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(f"Try again in {retry_after} seconds")
+        self.headers = {"Retry-After": str(retry_after)}
 
 
 class IdempotencyMismatch(NexusError):
