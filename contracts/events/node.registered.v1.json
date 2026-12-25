@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "pool_id": {
+      "format": "uuid",
+      "title": "Pool Id",
+      "type": "string"
+    },
+    "hostname": {
+      "title": "Hostname",
+      "type": "string"
+    },
+    "simulated": {
+      "title": "Simulated",
+      "type": "boolean"
+    },
+    "cpu_total_millis": {
+      "title": "Cpu Total Millis",
+      "type": "integer"
+    },
+    "memory_total_bytes": {
+      "title": "Memory Total Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "pool_id",
+    "hostname",
+    "simulated",
+    "cpu_total_millis",
+    "memory_total_bytes"
+  ],
+  "title": "NodeRegistered",
+  "type": "object"
+}

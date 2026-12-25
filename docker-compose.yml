@@ -57,15 +57,36 @@ services:
       NEXUS_DATABASE_SYSTEM_PASSWORD: ${NEXUS_DATABASE_SYSTEM_PASSWORD:?run "task env"}
     mem_limit: 256m
 
+  # Creates the private CA of the agents once. Only this container may write to its volume.
+  agent-ca:
+    <<: *backend
+    restart: "no"
+    command: [python, -m, nexus.main_ca, /var/lib/nexus/ca]
+    healthcheck: { disable: true }
+    depends_on: {}
+    network_mode: none
+    volumes: ["agent-ca:/var/lib/nexus/ca"]
+    mem_limit: 128m
+
   api:
     <<: *backend
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      agent-ca: { condition: service_completed_successfully }
+    volumes: ["agent-ca:/var/lib/nexus/ca:ro"]
     environment:
       NEXUS_ENVIRONMENT: local
       NEXUS_DATABASE_URL: postgresql+asyncpg://nexus_api:${NEXUS_DATABASE_API_PASSWORD:?}@postgres:5432/nexus
       NEXUS_DATABASE_DIRECT_URL: &system postgresql+asyncpg://nexus_system:${NEXUS_DATABASE_SYSTEM_PASSWORD:?}@postgres:5432/nexus
       NEXUS_REDIS_URL: redis://:${NEXUS_REDIS_PASSWORD:?}@redis:6379/0
       NEXUS_JWT_PRIVATE_KEY: ${NEXUS_JWT_PRIVATE_KEY:?run "task env"}
-    ports: ["127.0.0.1:${NEXUS_API_PORT:-41001}:8000"]
+      NEXUS_AGENT_CA_FILE: /var/lib/nexus/ca/ca.crt
+      NEXUS_AGENT_CA_KEY_FILE: /var/lib/nexus/ca/ca.key
+      NEXUS_AGENT_SERVER_NAMES: localhost,127.0.0.1,api
+    ports:
+      - "127.0.0.1:${NEXUS_API_PORT:-41001}:8000"
+      - "127.0.0.1:${NEXUS_AGENT_PORT:-41002}:8002"
+      - "127.0.0.1:${NEXUS_AGENT_BOOTSTRAP_PORT:-41003}:8003"
     mem_limit: 512m
 
   scheduler:
@@ -164,6 +185,7 @@ services:
 
 volumes:
   postgres:
+  agent-ca:
   kafka:
   s3:
   prometheus:

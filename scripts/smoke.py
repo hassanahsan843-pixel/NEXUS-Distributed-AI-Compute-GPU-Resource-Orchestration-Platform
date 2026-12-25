@@ -7,6 +7,8 @@ import base64
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,36 @@ from pathlib import Path
 import local
 
 BASE = {name: 41900 + i for i, name in enumerate(local.PORTS)}
+# Runs in the api container, which has the packages: registers a node, connects, then fails without a certificate.
+AGENT = """
+import sys, grpc
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization as s
+from cryptography.hazmat.primitives.asymmetric import ec
+from nexus.platform import worker_pb2 as pb
+ca, base = open('/var/lib/nexus/ca/ca.crt', 'rb').read(), '/nexus.worker.v1.'
+key = ec.generate_private_key(ec.SECP256R1())
+pem = key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption())
+csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([])).sign(key, hashes.SHA256())
+node = pb.Inventory(hostname='smoke-node', cpu_total_millis=1000, memory_total_bytes=2**30)
+ask = pb.RegisterRequest(bootstrap_token=sys.stdin.read().strip(), agent_version='1', inventory=node,
+    certificate_signing_request=csr.public_bytes(s.Encoding.PEM))
+def channel(port, *login):
+    return grpc.secure_channel(f'localhost:{port}', grpc.ssl_channel_credentials(ca, *login))
+def register():
+    call = channel(8003).unary_unary(base + 'AgentBootstrap/Register', pb.RegisterRequest.SerializeToString,
+        pb.RegisterResponse.FromString)
+    return call(ask, timeout=10)
+def connect(*login):
+    call = channel(8002, *login).stream_stream(base + 'AgentControl/Connect', pb.AgentMessage.SerializeToString,
+        pb.ControlMessage.FromString)
+    return next(call(iter([pb.AgentMessage(hello=pb.Hello(agent_version='1', protocol_version=1))]), timeout=10))
+chain = register().certificate_chain
+print(connect(pem, chain).WhichOneof('body'))
+for again in (register, connect):
+    try: again()
+    except grpc.RpcError as error: print(error.code().name)
+"""
 LOG_FIELDS = {"time", "level", "service", "logger", "message", "org_id", "job_id", "attempt_id", "trace_id"}
 failed = 0
 
@@ -195,9 +227,42 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
             dc("start", "redis")
         if codes != [204, 401, 200, 200, 200, 429]:
             raise AssertionError(codes)
+        path = "/node-pools/" + dc(*psql, "-c", "SELECT id FROM nexus.node_pools WHERE name = 'local'")
+        code, made = post(path + "/bootstrap-tokens", {}, first["access_token"])
+        if code != 201:
+            raise AssertionError(made)
+        values["bootstrap token"] = made["token"]
         return http("API", "/api/v1/me")[0] == 401
 
     check("the administrator logs in, also while Redis is away", login)
+
+    def agent() -> bool:
+        out = dc("exec", "-T", "api", "python", "-c", AGENT, stdin=values["bootstrap token"]).split()
+        if out != ["hello_ack", "UNAUTHENTICATED", "UNAVAILABLE"]:
+            raise AssertionError(out)
+        return True
+
+    check("an agent gets an identity once and connects with it", agent)
+
+    def reachable() -> bool:
+        """From this computer, with the CA certificate as an agent has it."""
+        ca = dc("exec", "-T", "api", "cat", "/var/lib/nexus/ca/ca.crt")
+        context = ssl.create_default_context(cadata=ca)
+        context.set_alpn_protocols(["h2"])
+        with (
+            socket.create_connection(("127.0.0.1", BASE["NEXUS_AGENT_BOOTSTRAP_PORT"]), 5) as plain,
+            context.wrap_socket(plain, server_hostname="localhost") as secure,
+        ):
+            return secure.version() == "TLSv1.3"
+
+    check("agents reach the server under a name in its certificate", reachable)
+    check(
+        "the agent CA is created once and its key is private",
+        lambda: (
+            "exists already" in dc("run", "--rm", "agent-ca")
+            and dc("exec", "-T", "api", "stat", "-c", "%a", "/var/lib/nexus/ca/ca.key") == "600"
+        ),
+    )
 
     def delivered() -> bool:
         event = (
@@ -213,7 +278,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
     check(
         "migrating again changes nothing",
         lambda: (
-            '"schema_version": "0003"' in dc("run", "--rm", "migrate")
+            '"schema_version": "0004"' in dc("run", "--rm", "migrate")
             and dc(*psql, "-c", "SELECT count(*) FROM nexus.organizations") == "2"
         ),
     )
@@ -256,7 +321,9 @@ def failure_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
     for service in backend:
         state = local.run("docker", "inspect", "-f", "{{.State.ExitCode}}", dc("ps", "-aq", service))[1]
         log = dc("logs", "--no-log-prefix", service)
-        lines = [json.loads(line) for line in log.splitlines()]
+        strange = [line for line in log.splitlines() if not line.startswith("{")]
+        check(f"{service}: every log line is JSON", lambda strange=strange: not strange or print(strange[:3]))
+        lines = [json.loads(line) for line in log.splitlines() if line.startswith("{")]
         check(f"{service}: ends by itself with code 0", lambda state=state: state == "0")
         check(f"{service}: finishes its shutdown", lambda lines=lines: lines[-1]["message"] == "process stopped")
         check(

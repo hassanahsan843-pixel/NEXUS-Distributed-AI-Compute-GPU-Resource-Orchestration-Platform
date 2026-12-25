@@ -1078,8 +1078,6 @@ paths:
       summary: Create a node pool
       x-permission: node:manage
       x-generation: 1
-      parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -5361,6 +5359,8 @@ components:
       properties:
         name:
           type: string
+          minLength: 2
+          maxLength: 80
         provider:
           type: string
           enum:
@@ -5376,9 +5376,13 @@ components:
         min_nodes:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 10000
         max_nodes:
           type: integer
           format: int64
+          minimum: 0
+          maximum: 10000
       required:
       - name
       - provider

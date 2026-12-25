@@ -190,6 +190,8 @@ CREATE TABLE nodes (
   labels jsonb NOT NULL DEFAULT '{}',
   agent_version text,
   cert_serial text,
+  cert_previous_serial text,                -- used for the last renewal; valid too, because its answer can be lost
+  cert_expires_at timestamptz,              -- of cert_serial
   cpu_total_millis bigint NOT NULL CHECK (cpu_total_millis > 0),
   cpu_allocatable_millis bigint NOT NULL,
   cpu_allocated_millis bigint NOT NULL DEFAULT 0,
