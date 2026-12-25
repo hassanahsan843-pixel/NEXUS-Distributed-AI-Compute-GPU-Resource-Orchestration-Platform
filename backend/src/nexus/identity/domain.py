@@ -1,6 +1,7 @@
-"""Rules for passwords, lockout and refresh tokens. No input or output."""
+"""Rules for passwords, lockout, refresh tokens and API keys. No input or output."""
 
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
@@ -11,6 +12,7 @@ ACCESS_SECONDS = 600
 SESSION_IDLE = timedelta(days=7)  # each refresh moves the end, up to
 SESSION_LONGEST = timedelta(days=30)  # after the login
 FREE_ATTEMPTS = 4
+_API_KEY = re.compile(r"(nxk_[0-9a-f]{12})_([0-9a-f]{64})")
 
 
 class InvalidCredentials(NotAuthenticated):
@@ -70,3 +72,31 @@ class RefreshToken:
 
     def __repr__(self) -> str:
         return "RefreshToken(hidden)"
+
+
+@dataclass(frozen=True, slots=True)
+class ApiKey:
+    """`nxk_<id>_<secret>`. Secret scanners find it by its beginning; lists show only `nxk_<id>`."""
+
+    prefix: str
+    secret: str
+
+    @classmethod
+    def new(cls) -> "ApiKey":
+        return cls(f"nxk_{secrets.token_hex(6)}", secrets.token_hex(32))
+
+    @classmethod
+    def parse(cls, value: str) -> "ApiKey | None":
+        match = _API_KEY.fullmatch(value)
+        return cls(match[1], match[2]) if match else None
+
+    @property
+    def hash(self) -> bytes:
+        """Without salt or a slow function: nobody can guess 256 random bits."""
+        return hashlib.sha256(str(self).encode()).digest()
+
+    def __str__(self) -> str:
+        return f"{self.prefix}_{self.secret}"
+
+    def __repr__(self) -> str:
+        return "ApiKey(hidden)"

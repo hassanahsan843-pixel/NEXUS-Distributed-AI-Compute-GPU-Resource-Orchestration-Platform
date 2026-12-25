@@ -85,11 +85,6 @@ INSERT INTO roles VALUES
   ('SUPER_ADMIN','Entire infrastructure'), ('ORG_ADMIN','Organization management'),
   ('TEAM_MANAGER','Team and workload management'), ('ML_ENGINEER','Submit and manage AI jobs'),
   ('VIEWER','Read-only access');
-CREATE TABLE role_permissions (
-  role_id text NOT NULL REFERENCES roles,
-  permission text NOT NULL,                 -- for example jobs:create
-  PRIMARY KEY (role_id, permission)
-);
 
 CREATE TABLE memberships (
   id uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -839,7 +834,7 @@ CREATE TABLE audit_logs (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id, created_at)
 ) PARTITION BY RANGE (created_at);
-CREATE INDEX audit_org_ix ON audit_logs (org_id, created_at DESC);
+CREATE INDEX audit_org_ix ON audit_logs (org_id, id DESC);
 
 CREATE FUNCTION refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'insufficient_privilege'; END $$;

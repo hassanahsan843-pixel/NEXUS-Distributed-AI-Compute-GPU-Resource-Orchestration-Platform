@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+import re
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -162,11 +164,45 @@ def test_generated_api_agrees_with_the_contract(make_app: AppFactory) -> None:
             agreed = contract["paths"][path.removeprefix(PREFIX)][method]
             for part in ("operationId", "tags", "summary"):
                 assert operation[part] == agreed[part], path
+            if path.startswith(PREFIX):  # the health endpoints have no login
+                assert operation["x-permission"] == agreed["x-permission"], path
             assert operation["responses"].keys() == agreed["responses"].keys(), path
             assert bodies(operation, document) == bodies(agreed, contract), path
             if path.startswith(PREFIX):  # the health endpoints lie outside and are always open
                 public = agreed["x-permission"] == "public"
                 assert (operation["operationId"] in PUBLIC) == public, path
+
+
+WRONG: tuple[dict[str, str], ...] = (
+    {},
+    {"Authorization": "Bearer x.y.z"},
+    {"Authorization": "Basic YTpi"},
+    {"X-API-Key": "nxk_x"},
+)
+BODIES: dict[str, dict[str, Any]] = {
+    "changePassword": {"current_password": "x", "new_password": "x" * 12},
+    "createOrganization": {"name": "New one", "slug": "new-one"},
+    "updateOrganization": {"name": "Renamed"},
+    "createTeam": {"name": "New one"},
+    "updateTeam": {"name": "Renamed"},
+    "updateMember": {"role": "VIEWER"},
+    "createInvitation": {"email": "new@example.test", "role": "VIEWER"},
+    "acceptInvitation": {"token": "x"},
+    "createApiKey": {"name": "script", "scopes": ["org:read"]},
+}
+
+
+async def test_large_bodies_are_refused(make_app: AppFactory) -> None:
+    async def parts(size: int) -> AsyncIterator[bytes]:  # sent without Content-Length
+        yield b'{"email": "'
+        for _ in range(size // 1000):
+            yield b"x" * 1000
+
+    async with connect(make_app()) as c:
+        login, headers = f"{PREFIX}/auth/login", {"Content-Type": "application/json"}
+        check_problem(await c.post(login, content=b"x" * 1_100_000, headers=headers), 413, "BODY_TOO_LARGE")
+        check_problem(await c.post(login, content=parts(1_100_000), headers=headers), 413, "BODY_TOO_LARGE")
+        check_problem(await c.post(login, content=parts(900_000), headers=headers), 400, "MALFORMED_REQUEST")
 
 
 async def test_every_endpoint_needs_a_login_unless_it_is_public(make_app: AppFactory) -> None:
@@ -176,12 +212,11 @@ async def test_every_endpoint_needs_a_login_unless_it_is_public(make_app: AppFac
         for path, methods in app.openapi()["paths"].items():
             for method, operation in methods.items():
                 if path.startswith(PREFIX) and operation["operationId"] not in PUBLIC:
-                    for headers in ({}, {"Authorization": "Bearer x.y.z"}, {"Authorization": "Basic YTpi"}):
-                        address = path.replace("{session_id}", str(uuid4()))
-                        # A valid body, or the answer could be about the body.
-                        body = {"current_password": "x", "new_password": "x" * 12}
+                    for headers in WRONG:
+                        address = re.sub(r"\{\w+\}", str(uuid4()), path)
+                        body = BODIES.get(operation["operationId"])  # valid, or the answer could be about it
                         response = await c.request(method, address, headers=headers, json=body)
                         check_problem(response, 401, "NOT_AUTHENTICATED")
                         assert response.headers["WWW-Authenticate"] == "Bearer"
                         checked += 1
-    assert checked == 15
+    assert checked == 4 * 23

@@ -2,15 +2,26 @@
 
 from collections.abc import AsyncIterator
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from nexus.identity.router import create_router
+from nexus.identity.router import create_key_router
+from nexus.identity.router import create_router as identity_router
 from nexus.identity.service import Identity
 from nexus.identity.tokens import Tokens
+from nexus.organization.router import create_router as organization_router
+from nexus.organization.service import Organizations
 from nexus.platform.config import Settings
-from nexus.platform.errors import NotAuthenticated, PasswordChangeRequired
+from nexus.platform.errors import (
+    NotAuthenticated,
+    NotFound,
+    NotPermitted,
+    PasswordChangeRequired,
+    ScopeMissing,
+)
+from nexus.platform.http import client_of
 from nexus.platform.logging import log_context
 from nexus.platform.ratelimit import Limit, RateLimiter
 from nexus.platform.uow import UnitOfWork
@@ -23,6 +34,13 @@ READS, CHANGES = Limit("reads", 600), Limit("changes", 120)
 WITH_TEMPORARY_PASSWORD = {"getMe", "changePassword", "logout"}
 
 
+def _uuid(value: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError:
+        raise NotFound from None
+
+
 def install_api(
     app: FastAPI, settings: Settings, engine: AsyncEngine, system: AsyncEngine, limiter: RateLimiter
 ) -> None:
@@ -32,27 +50,53 @@ def install_api(
     tokens = Tokens(
         settings.jwt_private_key.get_secret_value(), previous.get_secret_value() if previous else None
     )
-    identity = Identity(UnitOfWork(engine), UnitOfWork(system), tokens, limiter)
+    own, every = UnitOfWork(engine), UnitOfWork(system)
+    identity = Identity(own, every, tokens, limiter)
 
     async def guard(request: Request) -> AsyncIterator[None]:
-        operation = getattr(request.scope.get("route"), "operation_id", None)
+        route = request.scope.get("route")
+        operation = getattr(route, "operation_id", None)
         if operation in PUBLIC:
             await limiter.check(PUBLIC[operation], request.client.host if request.client else "unknown")
             yield
             return
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not token:
+        if scheme.lower() == "bearer" and token:
+            principal = await identity.authenticate(token.strip())
+        elif key := request.headers.get("x-api-key"):
+            principal = await identity.authenticate_key(key)
+        else:
             raise NotAuthenticated
-        principal = await identity.authenticate(token.strip())
         request.state.principal = principal
-        await limiter.check(READS if request.method == "GET" else CHANGES, str(principal.user_id))
+        await limiter.check(
+            READS if request.method == "GET" else CHANGES, str(principal.key_id or principal.user_id)
+        )
         if principal.must_change_password and operation not in WITH_TEMPORARY_PASSWORD:
             raise PasswordChangeRequired
-        with log_context(org_id=str(principal.org_id) if principal.org_id else None):
-            yield
+        client, name = client_of(request), f"{request.method} {getattr(route, 'path', '')}"
+        # Without a declared permission nobody gets in. Whether it covers the object is checked later,
+        # by the service.
+        permission = (getattr(route, "openapi_extra", None) or {}).get("x-permission", "none")
+        try:
+            if (chosen := request.headers.get("x-org-id")) is not None:
+                principal = await identity.enter(principal, _uuid(chosen), client, name)
+                request.state.principal = principal
+            if principal.key_id and permission == "self" and operation != "getMe":
+                raise NotPermitted("This needs a login, not an API key")
+            if principal.key_id and permission != "self" and permission not in principal.scopes:
+                raise ScopeMissing(f"This needs the scope {permission}")
+            if permission != "self" and not principal.scope(permission):
+                raise NotPermitted(f"This needs the permission {permission}")
+            with log_context(org_id=str(principal.org_id) if principal.org_id else None):
+                yield
+        except NotPermitted:
+            await identity.refused(principal, client, name, permission)
+            raise
 
     api = APIRouter(prefix=PREFIX, dependencies=[Depends(guard)])
-    api.include_router(create_router(identity))
+    api.include_router(identity_router(identity))
+    api.include_router(create_key_router(identity))
+    api.include_router(organization_router(Organizations(own, every)))
     app.include_router(api)
 
     generate = app.openapi

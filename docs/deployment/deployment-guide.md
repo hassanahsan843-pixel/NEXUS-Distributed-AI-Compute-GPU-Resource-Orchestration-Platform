@@ -44,7 +44,7 @@ task up
 | `task test` | Unit tests |
 | `task events` | Writes the JSON Schemas of the events after a change |
 | `task check` | Everything a change must pass before a commit |
-| `task test:database` | Migrations up and down, roles, tenant isolation, events and login, in a temporary PostgreSQL and Redis |
+| `task test:database` | Migrations up and down, roles, tenant isolation, events, login and permissions, in a temporary PostgreSQL and Redis |
 | `task test:integration PROFILE=events` | Tests the running platform as a separate project |
 | `task down` | Stops everything, keeps data |
 | `task reset` | Deletes NEXUS's own volumes after confirmation |

@@ -1,6 +1,6 @@
 # NEXUS Database Design
 
-PostgreSQL 18 is the source of truth. The complete definition is [schema.sql](schema.sql): 48 tables, including all 16 the blueprint asks for.
+PostgreSQL 18 is the source of truth. The complete definition is [schema.sql](schema.sql): 47 tables, including all 16 the blueprint asks for.
 
 Run `bash docs/database/verify.sh` to load the schema in a throwaway container and test its guarantees. The script needs Docker and leaves nothing behind.
 
@@ -15,7 +15,6 @@ erDiagram
   users ||--o{ memberships : holds
   teams |o--o{ memberships : "limits scope"
   roles ||--o{ memberships : grants
-  roles ||--o{ role_permissions : contains
   organizations ||--o{ invitations : sends
   users ||--o{ sessions : opens
   users ||--o{ api_keys : creates
@@ -91,7 +90,7 @@ erDiagram
 
 | Gen | Tables |
 |---|---|
-| 1 | organizations, users, teams, roles, role_permissions, memberships, invitations, sessions, api_keys, audit_logs, node_pools, bootstrap_tokens, nodes, gpus, queues, job_transitions, jobs, job_events, outbox_events, processed_events, dead_letter_events, idempotency_keys, datasets, dataset_versions (the last two are empty until Gen 4 but referenced by jobs) |
+| 1 | organizations, users, teams, roles, memberships, invitations, sessions, api_keys, audit_logs, node_pools, bootstrap_tokens, nodes, gpus, queues, job_transitions, jobs, job_events, outbox_events, processed_events, dead_letter_events, idempotency_keys, datasets, dataset_versions (the last two are empty until Gen 4 but referenced by jobs) |
 | 2 | quotas, scheduling_policies, job_attempts, allocations, allocation_gpus, scheduling_decisions |
 | 3 | secrets, container_images |
 | 4 | training_runs, training_metrics, models, model_versions, workload_history |
@@ -100,7 +99,7 @@ erDiagram
 | 7 | predictor_versions, predictions |
 | 8 | cost_rates, usage_records, budgets |
 
-Migration `0001` delivers generation 1. `role_permissions` stays empty until G1-T07.
+Migration `0001` delivers generation 1. `0002` and `0003` change it. The permission matrix is in the code (`nexus/platform/permissions.py`), and a test compares it with the API guide.
 
 ## 3. How the required concepts are used
 

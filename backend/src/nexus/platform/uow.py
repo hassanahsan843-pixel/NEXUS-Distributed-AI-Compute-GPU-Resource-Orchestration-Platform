@@ -3,8 +3,8 @@
 import asyncio
 import json
 import random
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from nexus.platform.errors import NameTaken
 from nexus.platform.events import CHANNEL, EventData
 from nexus.platform.logging import current, redact
 
@@ -22,6 +23,17 @@ ATTEMPTS = 4  # the first and three repetitions
 
 def sqlstate(error: DBAPIError) -> str | None:
     return getattr(error.orig, "sqlstate", None)
+
+
+@contextmanager
+def unique_name() -> Iterator[None]:
+    """Turns the refusal of a second row with the same name into an answer for the caller."""
+    try:
+        yield
+    except DBAPIError as error:
+        if sqlstate(error) == "23505":
+            raise NameTaken from None
+        raise
 
 
 @dataclass(frozen=True, slots=True)

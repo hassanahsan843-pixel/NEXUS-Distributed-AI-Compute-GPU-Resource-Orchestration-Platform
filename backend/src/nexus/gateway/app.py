@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from nexus.gateway import problems
+from nexus.gateway.body import BodyLimitMiddleware
 from nexus.gateway.tracing import TraceMiddleware
 from nexus.platform.errors import FieldError, NotReady
 from nexus.platform.health import Health
@@ -35,7 +36,8 @@ def create_app(*, health: Health, engine: AsyncEngine) -> FastAPI:
 
     app = FastAPI(title="NEXUS API", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     problems.install(app)
-    app.add_middleware(TraceMiddleware)
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(TraceMiddleware)  # added last, so it is the outermost
     unavailable = problem_answers(503)
 
     @app.get(

@@ -13,7 +13,7 @@ During implementation, FastAPI generates its own OpenAPI document. CI compares i
 | Identifiers | UUIDv7 |
 | Time | RFC 3339 in UTC |
 | Units | CPU in thousandths of a core, memory in bytes, money in millionths of the currency unit. A job specification uses readable values such as `32Gi` |
-| Organization | Taken from the access token or API key. A user in several organizations chooses one with `org_id` at login or refresh; the session keeps the choice. `GET /me` lists them. Super Admins may set `X-Org-Id`; this is audited |
+| Organization | Taken from the access token or API key. A user in several organizations chooses one with `org_id` at login or refresh; the session keeps the choice. `GET /me` lists them. Super Admins set `X-Org-Id`; each such request is audited in that organization. Without an organization the answer is 400 `ORGANIZATION_REQUIRED` |
 | Lists | `limit` and `cursor`. A page has `items` and `next_cursor`. No total count, because it is expensive |
 | Changes | `If-Match` with the ETag for queues and quotas. A mismatch returns 409 |
 | Repeatable requests | `Idempotency-Key` on creation; required when submitting a job. The same key with a different body returns 409 `IDEMPOTENCY_MISMATCH`. Keys last 24 hours. An answer with a secret that is shown only once is not stored |
@@ -67,6 +67,25 @@ A viewer at organization level reads the whole organization. An Organization Adm
 
 Nodes are shared, so members can see hardware and whether it is in use. They cannot see which organization uses it. An object of another organization returns 404, not 403, so that its existence is not revealed.
 
+Rules for roles and invitations:
+
+- Organization Admins belong to the organization, Team Managers and ML Engineers to a team. Viewers may be either.
+- Nobody changes the own role. An organization keeps at least one Organization Admin; otherwise the answer is 409 `INVALID_STATE`.
+- An Organization Admin may rename the organization. Only a Super Admin changes its status and its fair share. The fair share of a team is set by the Organization Admin, not by the Team Manager.
+- An invitation is valid for 7 days, works once, and only for an account with the invited address. Its token is in the answer to `POST /invitations` and nowhere else, not even when the request is repeated with the same `Idempotency-Key`. The platform sends no e-mail yet, so the administrator passes the token on.
+- When a member is removed or gets another role, the open invitations this member sent become void.
+- A new team gets a queue of the same name. A name that a team or queue of the organization already has returns 409 `NAME_TAKEN`.
+- Every refusal is written to the audit log.
+
+Rules for API keys:
+
+- A key has the form `nxk_<id>_<secret>`. It is in the answer to `POST /api-keys` and nowhere else; lists show `nxk_<id>`. The database holds only its SHA-256 value.
+- Scopes are permissions from the table above. The creator must have each of them, except `apikey:manage`, which no key can have. If the owner later loses a right, the key loses it too.
+- Without the scope the answer is 403 `SCOPE_MISSING`. `GET /me` works with every key; passwords, sessions and invitations need a login.
+- A key works only in the organization where it was made, also for a Super Admin, and not with `X-Org-Id`.
+- A key ends when it expires or is revoked, or when its owner is disabled or leaves the organization. After a return the old keys stay void.
+- If a request has both a bearer token and a key, the token counts. The time of the last use is exact to a minute.
+
 ## 4. Errors
 
 Errors follow RFC 9457 (`application/problem+json`):
@@ -85,13 +104,14 @@ Errors follow RFC 9457 (`application/problem+json`):
 
 | Status | Codes |
 |---|---|
-| 400 | `MALFORMED_REQUEST`, `INVALID_CURSOR` |
+| 400 | `MALFORMED_REQUEST`, `INVALID_CURSOR`, `ORGANIZATION_REQUIRED` |
 | 401 | `NOT_AUTHENTICATED`, `TOKEN_EXPIRED`, `INVALID_CREDENTIALS` |
 | 403 | `NOT_PERMITTED`, `PASSWORD_CHANGE_REQUIRED`, `SCOPE_MISSING`, `STALE_ATTEMPT` |
 | 404 | `NOT_FOUND` |
 | 405 | `METHOD_NOT_ALLOWED` |
 | 409 | `IDEMPOTENCY_MISMATCH`, `REQUEST_IN_PROGRESS`, `VERSION_CONFLICT`, `INVALID_STATE`, `NAME_TAKEN`, `CHECKPOINT_IN_USE`, `NODE_NOT_EMPTY` |
-| 422 | `VALIDATION_FAILED`, `EXCEEDS_QUOTA`, `UNSATISFIABLE`, `PRIORITY_NOT_ALLOWED`, `IMAGE_NOT_ALLOWED`, `IMAGE_REJECTED`, `CHECKPOINT_INCOMPLETE`, `GATE_NOT_PASSED`, `BUDGET_EXCEEDED` |
+| 413 | `BODY_TOO_LARGE`: a body may have at most 1 MiB |
+| 422 | `VALIDATION_FAILED`, `INVITATION_INVALID` (in `errors`), `EXCEEDS_QUOTA`, `UNSATISFIABLE`, `PRIORITY_NOT_ALLOWED`, `IMAGE_NOT_ALLOWED`, `IMAGE_REJECTED`, `CHECKPOINT_INCOMPLETE`, `GATE_NOT_PASSED`, `BUDGET_EXCEEDED` |
 | 429 | `RATE_LIMITED`, `QUEUE_FULL` |
 | 500 | `INTERNAL_ERROR` |
 | 503 | `NOT_READY`, `DEPENDENCY_UNAVAILABLE` |

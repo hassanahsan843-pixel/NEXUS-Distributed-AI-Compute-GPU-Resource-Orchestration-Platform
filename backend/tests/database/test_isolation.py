@@ -6,7 +6,7 @@ import pytest
 from .conftest import A, B
 
 # Tables without row-level security that the API role may read, because they hold nothing of a tenant.
-PUBLIC = {"roles", "role_permissions", "job_transitions"}
+PUBLIC = {"roles", "job_transitions"}
 FOREIGN = {  # how a row shows that it belongs to organization B; default: its org_id
     "organizations": f"id = '{B}'",
     "users": "email = 'b@example.test'",
@@ -28,7 +28,7 @@ async def be(connection: asyncpg.Connection, org: str, user: str = "") -> None:
 
 async def test_every_table_the_api_can_use_is_protected(owner: asyncpg.Connection) -> None:
     tables = await owner.fetch(TABLES)
-    assert len(tables) > 24
+    assert len(tables) > 23
     assert [t["relname"] for t in tables if t["relispartition"] and t["usable"]] == []
     open_tables = {
         t["relname"] for t in tables if t["usable"] and not (t["relrowsecurity"] and t["has_policy"])
