@@ -42,7 +42,7 @@ task up
 | `task ps`, `task logs` | State and logs of the services |
 | `task agent` | Makes this computer a worker node, with its GPU if there is one. Can be repeated; the node keeps its identity |
 | `task test:gpu` | Compares the agent with `nvidia-smi`, idle and under load. Needs an NVIDIA GPU |
-| `task sim NODES=20` (G1-T11) | Starts simulated agents with the reference profile |
+| `task sim NODES=20 CLUSTER=reference` | Adds simulated nodes. `CLUSTER=mixed` has different GPU sizes. Can be repeated; nodes keep their identity. The pool takes 100 nodes, counting earlier ones |
 | `task test` | Unit tests |
 | `task events` | Writes the JSON Schemas of the events after a change |
 | `task check` | Everything a change must pass before a commit |
@@ -117,6 +117,7 @@ task gpu:train
 | `NEXUS_AGENT_STATE_DIR` | Folder for key and certificate, default `/var/lib/nexus-agent`. It must outlive the container and belong to user 10002 | Holds the key |
 | `NEXUS_AGENT_HOSTNAME`, `NEXUS_KUBERNETES_NODE_NAME` | Name of the machine. In a container one of them is needed, because its own name is random | No |
 | `NEXUS_AGENT_RESERVED_CPU_MILLIS`, `NEXUS_AGENT_RESERVED_MEMORY_MIB` | Kept for the operating system and never given to jobs. Default 1000 and 2048 | No |
+| `NEXUS_AGENT_SIMULATED_CLUSTER`, `NEXUS_AGENT_SIMULATED_NODES` | Simulated nodes in place of this machine: `reference`, `mixed` or the path of a `.json` file, and their number. The token variable then has one token for each node, separated by commas | No |
 | `NEXUS_AGENT_LABELS` | For example `zone=a,rack=b` | No |
 
 With Docker the agent needs `--gpus all` and `NVIDIA_DRIVER_CAPABILITIES=utility,compute`; without `compute` the CUDA version is missing. `python -m nexus_agent --show` in the container prints what it finds, without connecting. Network interfaces are those of the container unless it uses the network of the host.

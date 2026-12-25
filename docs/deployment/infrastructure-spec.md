@@ -23,7 +23,7 @@ Docker has 15.2 GiB, shared with other projects. Memory limits are therefore par
 | `observe` | Prometheus 0.4, Grafana 0.4, Loki 0.3, Tempo 0.3, Alloy 0.1 | 1.5 | 6.0 |
 | kind | Four nodes, without workloads. Measured idle: 0.9, with file cache 1.6 | 2.0 | 8.0 |
 
-- `core` to `observe` fit the 6 GiB limit (NFR-POR-01). Measured without load on 2026-12-25: the limits of the eleven services that exist add up to 5.33 GiB, and they used 1.1 GiB. Console, simulated agents and Alloy are still missing.
+- `core` to `observe` fit the 6 GiB limit (NFR-POR-01). Measured without load on 2026-12-25: the limits of the eleven services that exist add up to 5.33 GiB, and they used 1.1 GiB. Simulated agents add a limit of 0.5 GiB; 20 nodes used 38 MiB, and about 230 MiB if the control plane is away for hours. Console and Alloy are still missing.
 - With kind and a training container, everything needs about 11 GiB. Other projects must then be stopped; `task doctor` checks free memory, swap and load, and says so.
 - Each kind node reports the memory and CPUs of the whole machine. The kind configuration must reserve the difference (`system-reserved`), or the scheduler sees four times the real capacity.
 - All profiles together have not been measured yet ([S-04](../architecture/spike-results.md#s-04-memory)).

@@ -21,7 +21,8 @@ from nexus_agent import __version__, host
 from nexus_agent import worker_pb2 as pb
 from nexus_agent.buffer import Buffer
 from nexus_agent.config import Config
-from nexus_agent.gpus import HEALTHY, UNHEALTHY, Gpus, Reading
+from nexus_agent.gpus import HEALTHY, UNHEALTHY, Gpus, Reading, Source
+from nexus_agent.host import Machine
 from nexus_agent.identity import Identity, Store, new_request
 
 log = logging.getLogger(__name__)
@@ -76,9 +77,12 @@ class Backoff:
 
 
 class Agent:
-    def __init__(self, config: Config, store: Store, gpus: Gpus | None = None) -> None:
-        self._config, self._store, self._gpus = config, store, gpus or Gpus()
-        self._session, self._buffer = str(uuid.uuid4()), Buffer()
+    def __init__(
+        self, config: Config, store: Store, machine: Machine = host, gpus: Source | None = None
+    ) -> None:
+        self._config, self._store, self._machine = config, store, machine
+        self._gpus: Source = gpus or Gpus()
+        self._session, self._buffer = str(uuid.uuid4()), Buffer(config.most_reports)
         self._inventory, self._inventory_wanted = pb.Inventory(), False
         self._settings = pb.Settings(gpu_temperature_limit_c=90)
         self._settings.heartbeat_interval.FromSeconds(5)
@@ -96,7 +100,7 @@ class Agent:
 
     async def run(self) -> None:
         """Returns only through an exception: Refused, or cancellation."""
-        host.sample(self._config)  # starts the measurement of the CPU
+        self._machine.sample(self._config)  # starts the measurement of the CPU
         await self._discover(START_SECONDS)
         observing = asyncio.create_task(self._observe())
         controlling = asyncio.create_task(self._control())
@@ -133,7 +137,7 @@ class Agent:
 
     async def _discover(self, seconds: float) -> None:
         """Takes over a changed inventory. If the driver fails, the GPUs known so far stay in it."""
-        new = host.inventory(self._config)
+        new = self._machine.inventory(self._config)
         try:
             gpus, links = await self._driver(seconds, self._gpus.discover)
         except (TimeoutError, nvml.NVMLError) as error:
@@ -176,7 +180,7 @@ class Agent:
         if self._health and time.monotonic() - self._read_at >= interval - 0.5:
             self._read_at = time.monotonic()
             await self._sample()
-        now = host.sample(self._config)
+        now = self._machine.sample(self._config)
         self._report(
             heartbeat=pb.Heartbeat(
                 inventory_version=self._inventory.version,

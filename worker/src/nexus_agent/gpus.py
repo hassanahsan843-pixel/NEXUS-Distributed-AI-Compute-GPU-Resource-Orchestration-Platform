@@ -8,7 +8,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Any
+from typing import Any, Protocol
 
 import pynvml as nvml
 
@@ -69,6 +69,13 @@ def _cuda() -> int | None:
         log.warning("the CUDA version is not available", extra={"reason": str(error)})
         return None
     return version
+
+
+class Source(Protocol):
+    """Where the agent gets its GPUs from: NVML, or a simulation."""
+
+    def discover(self) -> tuple[list[pb.Gpu], list[pb.GpuLink]]: ...
+    def read(self, uuids: Sequence[str], temperature_limit: float) -> list[Reading]: ...
 
 
 class Gpus:

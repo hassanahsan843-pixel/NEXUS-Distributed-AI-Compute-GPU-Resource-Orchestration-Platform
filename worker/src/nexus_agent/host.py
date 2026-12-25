@@ -4,6 +4,7 @@ import ipaddress
 import socket
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import psutil
 
@@ -19,6 +20,13 @@ class HostSample:
     memory_available_bytes: int
     disk_free_bytes: int
     cpu_utilization_pct: float
+
+
+class Machine(Protocol):
+    """This module, or a simulated machine."""
+
+    def inventory(self, config: Config) -> pb.Inventory: ...
+    def sample(self, config: Config) -> HostSample: ...
 
 
 def networks(system: Path = Path("/sys/class/net")) -> list[pb.NetworkInterface]:
@@ -44,15 +52,24 @@ def networks(system: Path = Path("/sys/class/net")) -> list[pb.NetworkInterface]
     return found[:MOST_NETWORKS]
 
 
+def allocatable(config: Config, cpu_millis: int, memory_bytes: int) -> tuple[int, int]:
+    """What is left for jobs."""
+    return (
+        max(0, cpu_millis - config.reserved_cpu_millis),
+        max(0, memory_bytes - config.reserved_memory_mib * MIB),
+    )
+
+
 def inventory(config: Config) -> pb.Inventory:
     cpu, memory = (psutil.cpu_count() or 1) * 1000, psutil.virtual_memory().total
+    cpu_for_jobs, memory_for_jobs = allocatable(config, cpu, memory)
     return pb.Inventory(
         hostname=config.hostname,
         kubernetes_node_name=config.kubernetes_node_name,
         cpu_total_millis=cpu,
-        cpu_allocatable_millis=max(0, cpu - config.reserved_cpu_millis),
+        cpu_allocatable_millis=cpu_for_jobs,
         memory_total_bytes=memory,
-        memory_allocatable_bytes=max(0, memory - config.reserved_memory_mib * MIB),
+        memory_allocatable_bytes=memory_for_jobs,
         disk_total_bytes=psutil.disk_usage(str(config.state_dir)).total,
         networks=networks(),
         labels=dict(config.labels),

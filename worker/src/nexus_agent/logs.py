@@ -3,14 +3,18 @@
 import json
 import logging
 import sys
+from contextvars import ContextVar
 from datetime import UTC, datetime
 
 _STANDARD = set(logging.makeLogRecord({}).__dict__) | {"message", "asctime"}
 
+NODE = ContextVar("node", default="")  # which node a line is about: a simulation has several
+
 
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
-        line = {k: v for k, v in record.__dict__.items() if k not in _STANDARD}
+        line: dict[str, object] = {"hostname": NODE.get()} if NODE.get() else {}
+        line |= {k: v for k, v in record.__dict__.items() if k not in _STANDARD}
         if record.exc_info:
             line["exception"] = self.formatException(record.exc_info)
         line |= {

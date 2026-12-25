@@ -53,6 +53,8 @@ for again in (register, connect):
 """
 LOG_FIELDS = {"time", "level", "service", "logger", "message", "org_id", "job_id", "attempt_id", "trace_id"}
 failed = 0
+ALL = ("--profile", "agent", "--profile", "sim")
+COMPOSE: list[str] = []  # the command for the project of this test
 
 
 def check(name: str, test: Callable[[], object]) -> None:
@@ -97,6 +99,8 @@ def main(profile: str) -> int:
         os.environ.update({k: str(v) for k, v in BASE.items()})
         compose = ("docker", "compose", "-p", "nexus-smoke", "--env-file", str(file), "--profile", profile)
 
+        COMPOSE[:] = compose
+
         def dc(*arguments: str, stdin: str | None = None) -> str:
             code, out = local.run(*compose, *arguments, stdin=stdin, timeout=120)
             if code:
@@ -104,9 +108,7 @@ def main(profile: str) -> int:
             return out
 
         try:
-            local.run(
-                *compose, "--profile", "agent", "down", "--volumes", "--timeout", "5", timeout=120
-            )  # left by an interrupted run
+            local.run(*compose, *ALL, "down", "--volumes", "--timeout", "5", timeout=120)  # left by an interrupted run
             begin = time.monotonic()
             up = [*compose, "up", "-d", "--wait", "--wait-timeout", "240", "--quiet-pull"]
             if subprocess.run(up, cwd=local.ROOT, capture_output=True).returncode:
@@ -136,7 +138,7 @@ def main(profile: str) -> int:
                 observe_checks(values)
             failure_checks(dc, values)
         finally:
-            local.run(*compose, "--profile", "agent", "down", "--volumes", "--timeout", "5", timeout=120)
+            local.run(*compose, *ALL, "down", "--volumes", "--timeout", "5", timeout=120)
     print(f"{failed} failed")
     return int(failed > 0)
 
@@ -274,6 +276,39 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         return values["second token"] not in str(lines())
 
     check("the agent image registers this computer and comes back after a restart of the api", real_agent)
+
+    def simulated() -> bool:
+        """TC-INT-05 with `task sim`. The GPUs come from the agents until the control plane stores them (G1-T12)."""
+        os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = local.tokens("reference", 20, [*COMPOSE, *psql])
+        begin = time.monotonic()
+        dc("--profile", "sim", "up", "-d", "--no-deps", "--wait", "--wait-timeout", "90", "sim-agents")
+        log = ("--profile", "sim", "logs", "--no-log-prefix", "sim-agents")
+
+        def named(message: str) -> list[dict[str, str]]:
+            return [x for x in map(json.loads, dc(*log).splitlines()) if x["message"] == message]
+
+        if not eventually(lambda: len({x["hostname"] for x in named("connected")}) == 20, 30):
+            raise AssertionError(dc(*log)[-300:])
+        used = local.run(
+            "docker",
+            "stats",
+            "--no-stream",
+            "--format",
+            "{{.CPUPerc}} CPU, {{.MemUsage}}",
+            dc("--profile", "sim", "ps", "-q", "sim-agents"),
+        )[1]
+        print(f"     20 nodes after {time.monotonic() - begin:.0f} s: {used}")
+        sums = "SELECT count(*), sum(cpu_total_millis), sum(mem_total_bytes), count(last_heartbeat_at)"
+        found = dc(*psql, "-c", sums + " FROM nexus.nodes WHERE simulated")
+        real = dc(
+            *psql, "-c", "SELECT string_agg(hostname, ',' ORDER BY hostname) FROM nexus.nodes WHERE NOT simulated"
+        )
+        gpus = sum(len(x["gpus"]) for x in named("inventory"))
+        if (found, real, gpus) != ("20|500000|2000000000000|20", "nexus-local,smoke-node", 80):
+            raise AssertionError((found, real, gpus))
+        return not named("not connected")
+
+    check("20 simulated nodes with 80 GPUs connect and are marked as simulated", simulated)
 
     def reachable() -> bool:
         """From this computer, with the CA certificate as an agent has it."""

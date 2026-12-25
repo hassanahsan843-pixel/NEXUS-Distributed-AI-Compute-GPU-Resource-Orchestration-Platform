@@ -1,6 +1,7 @@
-"""Local platform helper behind the Taskfile: env, doctor, seed, agent, export. Standard library only."""
+"""Local platform helper behind the Taskfile: env, doctor, seed, agent, sim, export. Standard library only."""
 
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -8,6 +9,8 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
+from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -204,27 +207,69 @@ def compose_files() -> list[str]:
     return ["-f", "docker-compose.yml", *(["-f", "docker-compose.gpu.yml"] if has_gpu() else [])]
 
 
-def agent() -> int:
-    """Makes this computer a node. A token is needed only the first time, and ends by itself after an hour."""
-    token = "nxb_" + secrets.token_urlsafe(32)
-    digest = hashlib.sha256(token.encode()).hexdigest()
-    sql = (
-        "INSERT INTO nexus.bootstrap_tokens (pool_id, token_hash, created_by, expires_at)"
-        f" SELECT p.id, decode('{digest}', 'hex'), u.id, now() + interval '1 hour'"
-        " FROM nexus.node_pools p, nexus.users u WHERE p.name = 'local' AND u.email = 'admin@nexus.example'"
-        " RETURNING id"
-    )
-    code, out = run(*PSQL, stdin=sql)
-    if code or not out:
-        print(out or "the example data is missing: task seed", file=sys.stderr)
-        return 1
-    os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = token
-    compose = ("docker", "compose", *compose_files(), "--profile", "agent")
-    code, out = run(*compose, "up", "--detach", "--no-deps", "--wait", "--wait-timeout", "90", "agent", timeout=120)
+TOKENS = """
+INSERT INTO nexus.bootstrap_tokens (pool_id, token_hash, created_by, expires_at)
+SELECT p.id, decode(h.hash, 'hex'), u.id, now() + interval '1 hour'
+FROM nexus.node_pools p, nexus.users u, unnest(string_to_array(:'hashes', ',')) h (hash)
+WHERE p.name = :'pool' AND u.email = 'admin@nexus.example' RETURNING 1;
+"""
+
+
+def tokens(pool: str, count: int, psql: Sequence[str] = PSQL) -> str:
+    """One for each node, with commas. Needed only the first time; unused ones end by themselves after an hour."""
+    made = ["nxb_" + secrets.token_urlsafe(32) for _ in range(count)]
+    hashes = ",".join(hashlib.sha256(token.encode()).hexdigest() for token in made)
+    code, out = run(*psql, "-v", f"hashes={hashes}", "-v", f"pool={pool}", stdin=TOKENS)
+    if code or len(out.split()) != count:
+        raise SystemExit(out if code else "the example data is missing: task seed")
+    return ",".join(made)
+
+
+def judge_agents(log: str) -> tuple[set[str], dict[str, str]]:
+    """Which nodes are connected, and which have given up and why."""
+    connected, failed = set(), {}
+    for line in log.splitlines():
+        if line.startswith("{"):
+            entry = json.loads(line)
+            if entry["message"] == "connected":
+                connected.add(entry["hostname"])
+            elif entry["level"] == "ERROR":
+                failed[entry.get("hostname", "")] = entry["message"]
+    return connected, failed
+
+
+def start(service: str, profile: str, nodes: int, *files: str) -> int:
+    """Healthy means only that the agent observes. So this waits until every node is connected or has given up."""
+    compose = ("docker", "compose", *files, "--profile", profile)
+    code, out = run(*compose, "up", "--detach", "--no-deps", service, timeout=120)
     if code:
         print(out, file=sys.stderr)
-    print(run(*compose, "logs", "--no-log-prefix", "--tail", "6", "agent")[1])
-    return int(code != 0)
+        return 1
+    end = time.monotonic() + 90
+    while True:
+        _, log = run(*compose, "logs", "--no-log-prefix", service)
+        connected, failed = judge_agents(log)
+        if len(connected | failed.keys()) >= nodes or time.monotonic() > end:
+            break
+        time.sleep(1)
+    print(f"{len(connected)} of {nodes} node(s) connected. Their log: task logs")
+    for reason in sorted(set(failed.values())):
+        print(f"{list(failed.values()).count(reason)} failed: {reason}", file=sys.stderr)
+    if not connected and not failed:
+        print("\n".join(log.splitlines()[-6:]), file=sys.stderr)
+    return int(len(connected) < nodes)
+
+
+def agent() -> int:
+    """Makes this computer a node."""
+    os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = tokens("local", 1)
+    return start("agent", "agent", 1, *compose_files())
+
+
+def sim(nodes: int, cluster: str) -> int:
+    os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = tokens("reference", nodes)
+    os.environ |= {"NEXUS_SIM_NODES": str(nodes), "NEXUS_SIM_CLUSTER": cluster}
+    return start("sim-agents", "sim", nodes)
 
 
 def export_image(name: str) -> int:
@@ -255,11 +300,14 @@ def main(arguments: list[str]) -> int:
             return export_image(name)
         case ["agent"]:
             return agent()
+        case ["sim", nodes, ("reference" | "mixed") as cluster] if nodes.isdecimal() and 0 < int(nodes) <= 100:
+            return sim(int(nodes), cluster)
         case ["seed"]:
             return seed()
         case _:
             print(
-                f"usage: local.py env | doctor {'|'.join(PROFILES)} | seed | agent | export backend|agent",
+                f"usage: local.py env | doctor {'|'.join(PROFILES)} | seed | agent"
+                " | sim 1..100 reference|mixed | export backend|agent",
                 file=sys.stderr,
             )
             return 2

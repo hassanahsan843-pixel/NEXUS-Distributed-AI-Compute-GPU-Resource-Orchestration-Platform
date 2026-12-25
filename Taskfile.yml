@@ -48,23 +48,27 @@ tasks:
       - "{{.COMPOSE}} --profile {{.PROFILE}} up --detach --wait --wait-timeout 240 --quiet-pull"
       - "{{.PY}} scripts/local.py seed"
       - echo "NEXUS is running. API http://localhost:41001/readyz (default port; the console follows in G1-T14)"
-  down: { desc: "Stop everything, keep the data", deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent down"] }
+  down: { desc: "Stop everything, keep the data", deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent --profile sim down"] }
   reset:
     desc: Delete the containers and data of NEXUS, nothing else
     deps: [env]
     prompt: "This deletes the local NEXUS database and all other nexus_ volumes for good. Continue?"
-    cmds: ["{{.COMPOSE}} --profile observe --profile agent down --volumes"]
+    cmds: ["{{.COMPOSE}} --profile observe --profile agent --profile sim down --volumes"]
   seed: { desc: Load the example data again, cmds: ["{{.PY}} scripts/local.py seed"] }
   agent:
     desc: "Make this computer a worker node of the running platform, with its GPU"
     deps: ["build:agent"]
     cmds: ["{{.PY}} scripts/local.py agent"]
+  sim:
+    desc: "Add simulated nodes to the running platform (NODES=20, CLUSTER=reference|mixed)"
+    deps: ["build:agent"]
+    cmds: ['{{.PY}} scripts/local.py sim {{.NODES | default "20"}} {{.CLUSTER | default "reference"}}']
   password:
     desc: "New temporary password for an account (EMAIL=engineer@aurora.example)"
     requires: { vars: [EMAIL] }
     cmds: ["{{.COMPOSE}} exec -T api python -m nexus.main_admin {{.EMAIL}} --reset"]
-  ps: { desc: Show the state of the services, deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent ps"] }
-  logs: { desc: Follow the logs, deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent logs --follow --tail 50"] }
+  ps: { desc: Show the state of the services, deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent --profile sim ps"] }
+  logs: { desc: Follow the logs, deps: [env], cmds: ["{{.COMPOSE}} --profile observe --profile agent --profile sim logs --follow --tail 50"] }
 
   # ---- checks. GitHub runs the same tasks, so a result here is a result there (infrastructure specification, section 6)
   check: { desc: "Stages 1 to 3: everything a change must pass before a commit", cmds: [task: lint, task: test, task: contract, task: schema, task: "test:database"] }
