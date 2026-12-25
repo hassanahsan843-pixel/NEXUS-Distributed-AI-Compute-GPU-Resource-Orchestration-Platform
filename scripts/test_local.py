@@ -67,7 +67,9 @@ def test_env_is_created_once_and_completed_without_changes(tmp_path: Path) -> No
 def test_compose_variables_ports_and_images() -> None:
     text = (local.ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert set(re.findall(r"\$\{(NEXUS_\w+)", text)) == local.SECRETS.keys() | local.PORTS.keys() | {
-        "NEXUS_AGENT_BOOTSTRAP_TOKEN"  # set by local.agent for one start
+        "NEXUS_AGENT_BOOTSTRAP_TOKEN",  # these are set by local.agent and local.sim for one start
+        "NEXUS_SIM_CLUSTER",
+        "NEXUS_SIM_NODES",
     }
     for name, (default, _) in local.PORTS.items():
         assert set(re.findall(rf"\$\{{{name}:-(\d+)", text)) == {str(default)}
@@ -75,6 +77,15 @@ def test_compose_variables_ports_and_images() -> None:
         assert "mem_limit" in service, name
         assert "@sha256:" in service["image"] or service["image"] in ("nexus-backend:dev", "nexus-agent:dev"), name
         assert all(str(port).startswith("127.0.0.1:") for port in service.get("ports", [])), name
+
+
+def test_nodes_that_gave_up_are_not_counted_as_connected() -> None:
+    log = """{"message": "process started", "level": "INFO"}
+{"message": "connected", "level": "INFO", "hostname": "a"}
+{"message": "connected", "level": "INFO", "hostname": "a"}
+not JSON
+{"message": "refused", "level": "ERROR", "hostname": "b"}"""
+    assert local.judge_agents(log) == ({"a"}, {"b": "refused"})
 
 
 def test_port_check_sees_a_used_port() -> None:

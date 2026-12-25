@@ -16,13 +16,14 @@ class Config:
     ca_file: Path
     hostname: str
     state_dir: Path = STATE
-    token: str = field(default="", repr=False)
+    token: str = field(default="", repr=False)  # of a simulation: one for each node, with commas
     kubernetes_node_name: str = ""
     labels: Mapping[str, str] = field(default_factory=dict)
     # For the operating system and NEXUS itself. Jobs never get this part.
     reserved_cpu_millis: int = 1000
     reserved_memory_mib: int = 2048
     log_level: str = "INFO"
+    most_reports: int = 10_000  # that wait for the control plane
 
     @classmethod
     def load(cls, env: Mapping[str, str]) -> "Config":

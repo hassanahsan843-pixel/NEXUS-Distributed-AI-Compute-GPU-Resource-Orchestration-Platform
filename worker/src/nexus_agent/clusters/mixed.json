@@ -1,0 +1,6 @@
+[
+  {"nodes": 4, "cpus": 64, "memory_bytes": 512000000000, "disk_bytes": 4000000000000, "gpus": 8, "gpu": {"model": "NVIDIA H100 80GB HBM3", "architecture": "Hopper", "memory_bytes": 85899345920, "idle_watts": 70}, "link": "NVLINK", "network_mbps": 200000, "rdma": true, "labels": {"rack": "a"}},
+  {"nodes": 6, "cpus": 32, "memory_bytes": 256000000000, "disk_bytes": 2000000000000, "gpus": 4, "gpu": {"model": "NVIDIA A100-SXM4-40GB", "architecture": "Ampere", "memory_bytes": 42949672960, "idle_watts": 50}, "link": "NVLINK", "network_mbps": 100000, "rdma": true, "labels": {"rack": "b"}},
+  {"nodes": 8, "cpus": 16, "memory_bytes": 128000000000, "disk_bytes": 1000000000000, "gpus": 3, "gpu": {"model": "NVIDIA L4", "architecture": "Ada", "memory_bytes": 25769803776, "idle_watts": 12}, "link": "SAME_CPU", "network_mbps": 25000, "labels": {"rack": "c"}},
+  {"nodes": 2, "cpus": 48, "memory_bytes": 256000000000, "disk_bytes": 8000000000000, "network_mbps": 25000, "labels": {"rack": "c"}}
+]

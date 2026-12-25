@@ -88,6 +88,25 @@ services:
     volumes: ["agent-trust:/var/lib/nexus/trust:ro", "agent-state:/var/lib/nexus-agent"]
     mem_limit: 256m
 
+  # Simulated nodes, all in this one process. `task sim` starts it.
+  sim-agents:
+    <<: *common
+    image: nexus-agent:dev
+    pull_policy: never
+    profiles: [sim]
+    read_only: true
+    cap_drop: [ALL]
+    init: true
+    environment:
+      NEXUS_AGENT_CONTROL_ADDRESS: api:8002
+      NEXUS_AGENT_BOOTSTRAP_ADDRESS: api:8003
+      NEXUS_AGENT_CA_FILE: /var/lib/nexus/trust/ca.crt
+      NEXUS_AGENT_BOOTSTRAP_TOKEN: ${NEXUS_AGENT_BOOTSTRAP_TOKEN:-}
+      NEXUS_AGENT_SIMULATED_CLUSTER: ${NEXUS_SIM_CLUSTER:-reference}
+      NEXUS_AGENT_SIMULATED_NODES: ${NEXUS_SIM_NODES:-}
+    volumes: ["agent-trust:/var/lib/nexus/trust:ro", "sim-state:/var/lib/nexus-agent"]
+    mem_limit: 512m
+
   api:
     <<: *backend
     depends_on:
@@ -208,6 +227,7 @@ volumes:
   agent-ca:
   agent-trust:
   agent-state:
+  sim-state:
   kafka:
   s3:
   prometheus:
