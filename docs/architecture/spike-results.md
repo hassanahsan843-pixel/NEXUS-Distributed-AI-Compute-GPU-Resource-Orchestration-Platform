@@ -31,7 +31,7 @@ One sample of all values took 51 ms.
 Consequences:
 
 - **Usage cannot be assigned to a job through NVML processes.** The PID is the one inside the other container, and memory is empty. The agent assigns a GPU's usage to a job through the allocation ledger. That is exact because GPUs are never shared ([ADR-0008](adr/ADR-0008-whole-gpu-allocation.md)). Peak memory of a training process comes from the SDK.
-- NVML in the container reported 133 MiB more than the host. The cause was not investigated; NVML's older memory query includes memory reserved by the driver, which is a possible explanation. The agent should use the newer query, and TC-GPU-02 should compare it.
+- NVML in the container reported 133 MiB more than the host. The cause was found with G1-T10: NVML's older memory query counts 134 MiB that the driver reserves. The agent uses the newer query, which equals `nvidia-smi` (TC-GPU-02).
 - The laptop's GPU also drives Windows, so an idle GPU is not at 0% or 0 MiB. Idle detection needs a threshold for this node.
 - GPU errors (Xid, ECC) cannot be seen on WSL2. Detection of unhealthy GPUs can be tested only with the simulator and at T4.
 

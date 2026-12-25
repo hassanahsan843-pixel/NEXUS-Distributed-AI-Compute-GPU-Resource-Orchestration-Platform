@@ -26,7 +26,7 @@ jobs:
           - { name: 4 integration, tasks: "test:integration PROFILE=observe", minutes: 20 }
           - { name: 5 security code, tasks: "security:code security:packages", minutes: 10 }
           - { name: 5 security image, tasks: "security:image", minutes: 15 }
-          - { name: 6 build, tasks: sbom, minutes: 15, artifact: dist/sbom.cdx.json }
+          - { name: 6 build, tasks: sbom, minutes: 15, artifact: dist/*.cdx.json }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }

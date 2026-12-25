@@ -66,12 +66,14 @@ def test_env_is_created_once_and_completed_without_changes(tmp_path: Path) -> No
 
 def test_compose_variables_ports_and_images() -> None:
     text = (local.ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    assert set(re.findall(r"\$\{(NEXUS_\w+)", text)) == local.SECRETS.keys() | local.PORTS.keys()
+    assert set(re.findall(r"\$\{(NEXUS_\w+)", text)) == local.SECRETS.keys() | local.PORTS.keys() | {
+        "NEXUS_AGENT_BOOTSTRAP_TOKEN"  # set by local.agent for one start
+    }
     for name, (default, _) in local.PORTS.items():
         assert set(re.findall(rf"\$\{{{name}:-(\d+)", text)) == {str(default)}
     for name, service in yaml.safe_load(text)["services"].items():
         assert "mem_limit" in service, name
-        assert "@sha256:" in service["image"] or service["image"] == "nexus-backend:dev", name
+        assert "@sha256:" in service["image"] or service["image"] in ("nexus-backend:dev", "nexus-agent:dev"), name
         assert all(str(port).startswith("127.0.0.1:") for port in service.get("ports", [])), name
 
 

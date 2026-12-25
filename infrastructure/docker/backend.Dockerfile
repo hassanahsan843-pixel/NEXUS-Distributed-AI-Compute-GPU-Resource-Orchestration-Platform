@@ -14,7 +14,7 @@ LABEL org.opencontainers.image.title=nexus-backend org.opencontainers.image.vers
 RUN rm -rf /usr/local/lib/python3.13/site-packages/* /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip*
 COPY --from=build /opt/nexus /opt/nexus
 # A volume with the agent CA takes its owner from this folder.
-RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/nexus/ca
+RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/nexus/ca && install -d -o 10001 -g 10001 -m 0755 /var/lib/nexus/trust
 # GRPC_VERBOSITY: the C part of gRPC would write lines into the log that are not JSON.
 ENV PATH=/opt/nexus/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 GRPC_VERBOSITY=NONE NEXUS_HOST=0.0.0.0 NEXUS_PORT=8000
 USER 10001:10001

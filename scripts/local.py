@@ -1,5 +1,6 @@
-"""Local platform helper behind the Taskfile: env, doctor [profile], seed, export. Standard library only."""
+"""Local platform helper behind the Taskfile: env, doctor, seed, agent, export. Standard library only."""
 
+import hashlib
 import os
 import re
 import secrets
@@ -167,23 +168,25 @@ def doctor(profile: str) -> int:
     return int(bool(failed))
 
 
+PSQL = [
+    "docker",
+    "compose",
+    "exec",
+    "-T",
+    "postgres",
+    "psql",
+    "-U",
+    "nexus_owner",
+    "-d",
+    "nexus",
+    "-qAt",
+    "-v",
+    "ON_ERROR_STOP=1",
+]
+
+
 def seed() -> int:
-    psql = [
-        "docker",
-        "compose",
-        "exec",
-        "-T",
-        "postgres",
-        "psql",
-        "-U",
-        "nexus_owner",
-        "-d",
-        "nexus",
-        "-qAt",
-        "-v",
-        "ON_ERROR_STOP=1",
-    ]
-    code, out = run(*psql, "-f", "-", stdin=(ROOT / "infrastructure/seed/local.sql").read_text(encoding="utf-8"))
+    code, out = run(*PSQL, "-f", "-", stdin=(ROOT / "infrastructure/seed/local.sql").read_text(encoding="utf-8"))
     print(out or "seed data: loaded", file=sys.stderr if code else sys.stdout)
     if code == 0:  # prints a temporary password, but only the first time
         command = ("python", "-m", "nexus.main_admin", "admin@nexus.example")
@@ -192,7 +195,39 @@ def seed() -> int:
     return int(code != 0)
 
 
-def export_image() -> int:
+def has_gpu() -> bool:
+    return run("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")[0] == 0
+
+
+def compose_files() -> list[str]:
+    """Docker refuses a container that asks for a GPU where there is none."""
+    return ["-f", "docker-compose.yml", *(["-f", "docker-compose.gpu.yml"] if has_gpu() else [])]
+
+
+def agent() -> int:
+    """Makes this computer a node. A token is needed only the first time, and ends by itself after an hour."""
+    token = "nxb_" + secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    sql = (
+        "INSERT INTO nexus.bootstrap_tokens (pool_id, token_hash, created_by, expires_at)"
+        f" SELECT p.id, decode('{digest}', 'hex'), u.id, now() + interval '1 hour'"
+        " FROM nexus.node_pools p, nexus.users u WHERE p.name = 'local' AND u.email = 'admin@nexus.example'"
+        " RETURNING id"
+    )
+    code, out = run(*PSQL, stdin=sql)
+    if code or not out:
+        print(out or "the example data is missing: task seed", file=sys.stderr)
+        return 1
+    os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = token
+    compose = ("docker", "compose", *compose_files(), "--profile", "agent")
+    code, out = run(*compose, "up", "--detach", "--no-deps", "--wait", "--wait-timeout", "90", "agent", timeout=120)
+    if code:
+        print(out, file=sys.stderr)
+    print(run(*compose, "logs", "--no-log-prefix", "--tail", "6", "agent")[1])
+    return int(code != 0)
+
+
+def export_image(name: str) -> int:
     """dist/image.tar for the scanner, which then needs no access to the Docker service."""
     (ROOT / "dist").mkdir(exist_ok=True)
     code, out = run(
@@ -202,7 +237,7 @@ def export_image() -> int:
         "linux/amd64",
         "--output",
         "dist/image.tar",
-        "nexus-backend:dev",
+        f"nexus-{name}:dev",
         timeout=300,
     )
     print(out, end="", file=sys.stderr)
@@ -216,12 +251,17 @@ def main(arguments: list[str]) -> int:
             return 0
         case ["doctor", profile] if profile in PROFILES:
             return doctor(profile)
-        case ["export"]:
-            return export_image()
+        case ["export", ("backend" | "agent") as name]:
+            return export_image(name)
+        case ["agent"]:
+            return agent()
         case ["seed"]:
             return seed()
         case _:
-            print(f"usage: local.py env | doctor {'|'.join(PROFILES)} | seed | export", file=sys.stderr)
+            print(
+                f"usage: local.py env | doctor {'|'.join(PROFILES)} | seed | agent | export backend|agent",
+                file=sys.stderr,
+            )
             return 2
 
 

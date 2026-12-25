@@ -40,6 +40,8 @@ task up
 | `task up PROFILE=observe` | Adds events, storage and monitoring |
 | `task password EMAIL=engineer@aurora.example` | New temporary password for an account, for example one of the example people |
 | `task ps`, `task logs` | State and logs of the services |
+| `task agent` | Makes this computer a worker node, with its GPU if there is one. Can be repeated; the node keeps its identity |
+| `task test:gpu` | Compares the agent with `nvidia-smi`, idle and under load. Needs an NVIDIA GPU |
 | `task sim NODES=20` (G1-T11) | Starts simulated agents with the reference profile |
 | `task test` | Unit tests |
 | `task events` | Writes the JSON Schemas of the events after a change |
@@ -105,6 +107,20 @@ task gpu:train
 | `NEXUS_AGENT_PORT`, `NEXUS_AGENT_BOOTSTRAP_PORT` | Ports inside the container: 8002 with mutual TLS, 8003 for registration. In the local `.env` the same names set the ports on this computer (41002, 41003) | No |
 | `NEXUS_PUBLIC_URL` | Address of the console | No |
 
+**Agent** on a worker node (image `nexus-agent`):
+
+| Variable | Meaning | Secret |
+|---|---|---|
+| `NEXUS_AGENT_CONTROL_ADDRESS`, `NEXUS_AGENT_BOOTSTRAP_ADDRESS` | `host:port` of the api for the connection and for the registration. The host must be one of `NEXUS_AGENT_SERVER_NAMES` | No |
+| `NEXUS_AGENT_CA_FILE` | `ca.crt` of the private CA, never `ca.key` | No |
+| `NEXUS_AGENT_BOOTSTRAP_TOKEN` | Needed only for the first start, or if the identity was lost | Yes |
+| `NEXUS_AGENT_STATE_DIR` | Folder for key and certificate, default `/var/lib/nexus-agent`. It must outlive the container and belong to user 10002 | Holds the key |
+| `NEXUS_AGENT_HOSTNAME`, `NEXUS_KUBERNETES_NODE_NAME` | Name of the machine. In a container one of them is needed, because its own name is random | No |
+| `NEXUS_AGENT_RESERVED_CPU_MILLIS`, `NEXUS_AGENT_RESERVED_MEMORY_MIB` | Kept for the operating system and never given to jobs. Default 1000 and 2048 | No |
+| `NEXUS_AGENT_LABELS` | For example `zone=a,rack=b` | No |
+
+With Docker the agent needs `--gpus all` and `NVIDIA_DRIVER_CAPABILITIES=utility,compute`; without `compute` the CUDA version is missing. `python -m nexus_agent --show` in the container prints what it finds, without connecting. Network interfaces are those of the container unless it uses the network of the host.
+
 **First administrator** of a new installation: run `python -m nexus.main_admin <email>` once in an api container. It creates a Super Admin and prints a temporary password. With `--reset` it replaces a forgotten password of any account and ends its sessions.
 
 **Private CA of the agents.** `python -m nexus.main_ca <folder>` creates `ca.crt` and `ca.key`, valid for two years, and never replaces existing ones. The local platform does this by itself. Every agent needs `ca.crt`; only the api may read `ca.key`. The api warns in its log 60 days before the end. To change the CA once a year without interruption:
@@ -144,10 +160,11 @@ Without step 3, containers that started after the backup would be unknown, and t
 |---|---|
 | Port in use | `task doctor` names the program; change the port in `.env` |
 | Containers stop with code 137 | Not enough memory; stop other projects or use a smaller profile |
-| GPU not visible | `nvidia-smi` in Windows first, then `task gpu:check`; update the driver or WSL |
+| GPU not visible | `nvidia-smi` in Windows first, then `task test:gpu`; update the driver or WSL |
 | "An Application Control policy has blocked this file" | Windows blocks programs in `.venv`. Use `task lint` and `task test`, which run the tools in a container |
 | Docker cannot resolve names (`dns error`, `i/o timeout`), but Windows can | Restart Docker Desktop. This stops the containers of all projects |
 | Node stays REGISTERING | Certificate or time problem: see the agent log. The api does not see a connection that TLS refuses |
+| The agent stops with "needs a new token" or "was refused" | Its certificate has ended or the node was removed. Create a new bootstrap token; for this computer run `task agent` |
 | "A node with this host name is active" | The node lost its certificate while the old one is valid. Wait until it ends (at most 24 h), then use a new token |
 | Job stays QUEUED | Open the job: the reason is stated for each node |
 | Paths such as `C:/Program Files/Git/...` in an error | Git Bash rewrote a container path; set `MSYS_NO_PATHCONV=1` or use PowerShell |

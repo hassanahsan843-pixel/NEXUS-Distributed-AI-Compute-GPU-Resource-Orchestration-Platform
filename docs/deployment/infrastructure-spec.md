@@ -47,7 +47,7 @@ Bound to 127.0.0.1 only.
 |---|---|---|
 | `nexus-backend` | Python 3.13 slim | One image, three commands |
 | `nexus-console` | Static files, unprivileged web server | |
-| `nexus-agent` | Python 3.13 slim | NVML comes from the host through the container toolkit |
+| `nexus-agent` | Python 3.13 slim | NVML comes from the host through the container toolkit. Not root, no added rights. Limit 0.25 GiB, measured 43 MiB |
 | `nexus-operator` | Distroless static | |
 | `nexus-train-cpu`, `nexus-train-cuda` | Python slim; official PyTorch CUDA image | Includes the SDK |
 

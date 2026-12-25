@@ -104,7 +104,9 @@ def main(profile: str) -> int:
             return out
 
         try:
-            local.run(*compose, "down", "--volumes", "--timeout", "5", timeout=120)  # left by an interrupted run
+            local.run(
+                *compose, "--profile", "agent", "down", "--volumes", "--timeout", "5", timeout=120
+            )  # left by an interrupted run
             begin = time.monotonic()
             up = [*compose, "up", "-d", "--wait", "--wait-timeout", "240", "--quiet-pull"]
             if subprocess.run(up, cwd=local.ROOT, capture_output=True).returncode:
@@ -134,7 +136,7 @@ def main(profile: str) -> int:
                 observe_checks(values)
             failure_checks(dc, values)
         finally:
-            local.run(*compose, "down", "--volumes", "--timeout", "5", timeout=120)
+            local.run(*compose, "--profile", "agent", "down", "--volumes", "--timeout", "5", timeout=120)
     print(f"{failed} failed")
     return int(failed > 0)
 
@@ -232,6 +234,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         if code != 201:
             raise AssertionError(made)
         values["bootstrap token"] = made["token"]
+        values["second token"] = post(path + "/bootstrap-tokens", {}, first["access_token"])[1]["token"]
         return http("API", "/api/v1/me")[0] == 401
 
     check("the administrator logs in, also while Redis is away", login)
@@ -243,6 +246,34 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         return True
 
     check("an agent gets an identity once and connects with it", agent)
+
+    def real_agent() -> bool:
+        """The image as `task agent` starts it, with the GPU of this computer if it has one."""
+        os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = values["second token"]
+        files = local.compose_files()
+        dc(*files, "--profile", "agent", "up", "-d", "--no-deps", "--wait", "--wait-timeout", "90", "agent")
+
+        def lines() -> list[dict[str, object]]:
+            return [json.loads(x) for x in dc("--profile", "agent", "logs", "--no-log-prefix", "agent").splitlines()]
+
+        def connections() -> int:
+            return sum(x["message"] == "connected" for x in lines())
+
+        if not eventually(lambda: connections() == 1, 30):
+            raise AssertionError(lines()[-3:])
+        node = "SELECT state, cpu_total_millis > 0, mem_total_bytes > 0, disk_total_bytes > 0, simulated,"
+        node += " last_heartbeat_at IS NOT NULL FROM nexus.nodes WHERE hostname = 'nexus-local'"
+        [inventory] = [x for x in lines() if x["message"] == "inventory"]
+        print(f"     the agent found {inventory['gpus'] or 'no GPU'}")
+        if (row := dc(*psql, "-c", node)) != "REGISTERING|t|t|t|f|t" or bool(inventory["gpus"]) != local.has_gpu():
+            raise AssertionError((row, inventory))
+        dc("restart", "api")
+        key = dc("--profile", "agent", "exec", "-T", "agent", "sh", "-c", "ls /var/lib/nexus/*/; id -u").split()
+        if not eventually(lambda: connections() == 2, 45) or key[-1] != "10002" or "ca.key" in key:
+            raise AssertionError((lines()[-3:], key))
+        return values["second token"] not in str(lines())
+
+    check("the agent image registers this computer and comes back after a restart of the api", real_agent)
 
     def reachable() -> bool:
         """From this computer, with the CA certificate as an agent has it."""
