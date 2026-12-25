@@ -1,9 +1,8 @@
 """TC-INT-01 and TC-SEC-04: accounts, sessions, tokens, lockout and limits, over HTTP with PostgreSQL and Redis."""
 
 import asyncio
-import os
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID, uuid4
@@ -15,57 +14,16 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from nexus import main_admin
-from nexus.gateway.api import PREFIX, install_api
-from nexus.gateway.app import create_app
 from nexus.identity.tokens import Claims, Tokens
-from nexus.platform.config import Settings
 from nexus.platform.errors import RateLimited
-from nexus.platform.health import Health
 from nexus.platform.housekeeping import housekeeping
 from nexus.platform.ratelimit import Limit, RateLimiter, connect
 
-from .conftest import SYSTEM, A, B, url
+from .conftest import REDIS, SYSTEM, A, B, Connect, url
 
-REDIS = os.environ.get("TEST_REDIS_URL", "")
 EMAIL, PASSWORD = "ada@example.test", "correct horse battery"
 LOGIN = {"email": EMAIL, "password": PASSWORD}
 COOKIE = "nexus_refresh"
-Connect = Callable[..., httpx.AsyncClient]
-
-
-@pytest.fixture
-async def redis() -> AsyncIterator[Redis]:
-    assert REDIS, "TEST_REDIS_URL is not set. Run these tests with `task test:database`"
-    client = connect(REDIS)
-    for _ in range(40):  # the server may still be starting
-        try:
-            await client.flushall()
-            break
-        except Exception:
-            await asyncio.sleep(0.25)
-    yield client
-    await client.aclose()
-
-
-@pytest.fixture
-async def browser(
-    api_engine: AsyncEngine, worker_engine: AsyncEngine, redis: Redis
-) -> AsyncIterator[Connect]:
-    """Each call is another browser, with its own cookies and address."""
-    app = create_app(health=Health(ready={}, alive={}, timeout=1), engine=api_engine)
-    limiter = RateLimiter(redis)
-    settings = Settings(service="api", database_url="postgresql+asyncpg://u:p@h/d")  # type: ignore[arg-type]
-    install_api(app, settings, api_engine, worker_engine, limiter)
-    opened: list[httpx.AsyncClient] = []
-
-    def open_browser(address: str = "") -> httpx.AsyncClient:
-        transport = httpx.ASGITransport(app, client=(address or f"10.0.0.{len(opened) + 1}", 1))
-        opened.append(httpx.AsyncClient(transport=transport, base_url=f"https://test{PREFIX}"))
-        return opened[-1]
-
-    yield open_browser
-    for client in opened:
-        await client.aclose()
 
 
 @asynccontextmanager

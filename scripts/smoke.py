@@ -213,7 +213,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
     check(
         "migrating again changes nothing",
         lambda: (
-            '"schema_version": "0002"' in dc("run", "--rm", "migrate")
+            '"schema_version": "0003"' in dc("run", "--rm", "migrate")
             and dc(*psql, "-c", "SELECT count(*) FROM nexus.organizations") == "2"
         ),
     )

@@ -17,7 +17,7 @@ from nexus.identity.schemas import (
     User,
 )
 from nexus.identity.service import Grant, Identity
-from nexus.platform.http import Caller, FromClient, Paging, cursor_of, problems
+from nexus.platform.http import Caller, FromClient, Paging, cursor_of, needs, problems
 
 COOKIE = "nexus_refresh"
 # Sent only to the login endpoints. Browsers accept Secure cookies from http://localhost.
@@ -41,6 +41,7 @@ def create_router(identity: Identity) -> APIRouter:
     @router.post(
         "/auth/register",
         operation_id="register",
+        openapi_extra=needs("public"),
         summary="Create an account",
         status_code=201,
         responses=problems(400, 422, 429),
@@ -50,7 +51,11 @@ def create_router(identity: Identity) -> APIRouter:
         return User.model_validate(user, from_attributes=True)
 
     @router.post(
-        "/auth/login", operation_id="login", summary="Log in", responses=problems(400, 401, 422, 429)
+        "/auth/login",
+        operation_id="login",
+        openapi_extra=needs("public"),
+        summary="Log in",
+        responses=problems(400, 401, 422, 429),
     )
     async def login(data: LoginRequest, client: FromClient, response: Response) -> TokenResponse:
         return _answer(response, await identity.login(data.email, data.password, data.org_id, client))
@@ -58,6 +63,7 @@ def create_router(identity: Identity) -> APIRouter:
     @router.post(
         "/auth/refresh",
         operation_id="refreshToken",
+        openapi_extra=needs("public"),
         summary="Exchange the refresh cookie for a new access token",
         responses=problems(400, 401, 422, 429),
     )
@@ -72,6 +78,7 @@ def create_router(identity: Identity) -> APIRouter:
     @router.post(
         "/auth/logout",
         operation_id="logout",
+        openapi_extra=needs("self"),
         summary="End the current session",
         status_code=204,
         responses=problems(401, 403, 409, 429),
@@ -83,6 +90,7 @@ def create_router(identity: Identity) -> APIRouter:
     @router.get(
         "/me",
         operation_id="getMe",
+        openapi_extra=needs("self"),
         summary="Current user with memberships and permissions",
         response_model_exclude_none=True,
         responses=problems(401, 403, 429),
@@ -103,6 +111,7 @@ def create_router(identity: Identity) -> APIRouter:
     @router.post(
         "/me/password",
         operation_id="changePassword",
+        openapi_extra=needs("self"),
         summary="Change the own password and end all other sessions",
         status_code=204,
         responses=problems(400, 401, 403, 409, 422, 429),
@@ -113,6 +122,7 @@ def create_router(identity: Identity) -> APIRouter:
     @router.get(
         "/me/sessions",
         operation_id="listSessions",
+        openapi_extra=needs("self"),
         summary="List own sessions",
         response_model_exclude_none=True,
         responses=problems(400, 401, 403, 429),
@@ -125,6 +135,7 @@ def create_router(identity: Identity) -> APIRouter:
     @router.delete(
         "/me/sessions/{session_id}",
         operation_id="revokeSession",
+        openapi_extra=needs("self"),
         summary="End one session",
         status_code=204,
         responses=problems(401, 403, 404, 409, 429),

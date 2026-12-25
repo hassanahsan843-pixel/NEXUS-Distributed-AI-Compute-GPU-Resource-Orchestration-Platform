@@ -4,25 +4,12 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
-Email = Annotated[
-    str,
-    Field(
-        pattern=r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$",
-        max_length=254,
-        json_schema_extra={"format": "email"},
-    ),
-    AfterValidator(str.lower),
-]
-KnownEmail = Annotated[str, Field(json_schema_extra={"format": "email"})]
+from nexus.platform.http import Email, Input, KnownEmail, Membership
+
 NewPassword = Annotated[str, Field(min_length=12, max_length=128)]
 OldPassword = Annotated[str, Field(max_length=128)]
-Role = Literal["ORG_ADMIN", "TEAM_MANAGER", "ML_ENGINEER", "VIEWER"]
-
-
-class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
 class RegisterRequest(Input):
@@ -59,15 +46,6 @@ class User(BaseModel):
     status: Literal["PENDING", "ACTIVE", "DISABLED"]
     is_super_admin: bool
     created_at: datetime
-
-
-class Membership(BaseModel):
-    id: UUID
-    user_id: UUID
-    email: KnownEmail
-    display_name: str
-    team_id: UUID | None = None
-    role: Role
 
 
 class OrganizationName(BaseModel):

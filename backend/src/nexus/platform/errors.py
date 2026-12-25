@@ -40,6 +40,30 @@ class TokenExpired(NotAuthenticated):
     title = "The access token has expired"
 
 
+class NotPermitted(NexusError):
+    status = 403
+    code = "NOT_PERMITTED"
+    title = "You are not permitted to do this"
+
+
+class OrganizationRequired(NexusError):
+    status = 400
+    code = "ORGANIZATION_REQUIRED"
+    title = "Choose an organization with the header X-Org-Id"
+
+
+class NameTaken(NexusError):
+    status = 409
+    code = "NAME_TAKEN"
+    title = "This name is in use already"
+
+
+class InvalidState(NexusError):
+    status = 409
+    code = "INVALID_STATE"
+    title = "This is not possible in the current state"
+
+
 class PasswordChangeRequired(NexusError):
     status = 403
     code = "PASSWORD_CHANGE_REQUIRED"

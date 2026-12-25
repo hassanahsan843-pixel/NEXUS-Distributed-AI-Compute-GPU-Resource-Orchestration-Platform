@@ -43,7 +43,9 @@ Each module has `router.py` (HTTP only), `service.py` (use cases, the public int
 
 The gateway checks every request under `/api/v1` before an endpoint runs: token and session, rate limit, temporary password. An endpoint is open only if it is listed in `PUBLIC` in `gateway/api.py`, so a new one is protected by default. Routers get the caller as `Caller` from `platform/http.py`.
 
-The api has a second database role, `nexus_system`, with its own connections. Only the identity module gets it, because login has to find a user before the organization is known.
+The api has a second database role, `nexus_system`, with its own connections. Only two modules get it: identity, because login has to find a user before the organization is known, and organization, for Super Admins, for changing an organization and for accepting an invitation, where the caller is not a member yet. Each of these uses checks the caller itself.
+
+**Permissions.** Every endpoint names its permission with `needs(...)`. The gateway refuses the request if the caller has this permission nowhere, or if an endpoint names none. The service then checks with `caller.require(permission, team)` whether it covers the object it found. Roles are read from the database at every request. The matrix is in `nexus/platform/permissions.py`; tests compare it with the API guide and try every role at every endpoint.
 
 ## 2. Unit of work
 

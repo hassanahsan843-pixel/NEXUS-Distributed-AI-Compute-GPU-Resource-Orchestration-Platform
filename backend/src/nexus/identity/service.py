@@ -5,7 +5,7 @@ import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from argon2 import PasswordHasher
@@ -21,8 +21,9 @@ from nexus.identity.domain import (
     password_problem,
 )
 from nexus.identity.tokens import Claims, Tokens
-from nexus.platform.errors import NotAuthenticated, NotFound, ValidationFailed
+from nexus.platform.errors import NotAuthenticated, NotFound, NotPermitted, ValidationFailed
 from nexus.platform.http import Client, Page, Principal
+from nexus.platform.permissions import MATRIX, Assignment, Role
 from nexus.platform.ratelimit import Limit, RateLimiter
 from nexus.platform.uow import Actor, Transaction, UnitOfWork
 
@@ -157,45 +158,66 @@ class Identity:
             found = await repository.caller(tx, claims.user_id, claims.session_id, claims.org_id)
         if found is None or found.status == "DISABLED":
             raise NotAuthenticated("The session has ended")
-        if claims.org_id and not found.member:
+        if claims.org_id and not found.roles:
             raise NotAuthenticated("You are no longer a member of this organization")
+        roles = (entry.split(":") for entry in found.roles)
         return Principal(
-            claims.user_id, claims.session_id, claims.org_id, found.is_super_admin, found.status == "PENDING"
+            claims.user_id,
+            claims.session_id,
+            claims.org_id,
+            found.is_super_admin,
+            found.status == "PENDING",
+            tuple(Assignment(cast(Role, role), UUID(team) if team else None) for role, team in roles),
         )
 
+    async def enter(self, caller: Principal, org: UUID, client: Client, request: str) -> Principal:
+        """A Super Admin works in any organization. Each request is audited there."""
+        if not caller.is_super_admin:
+            raise NotPermitted("Only a Super Admin may choose an organization with X-Org-Id")
+        inside = replace(caller, org_id=org, assignments=())
+        async with self._system(inside.actor(client)) as tx:
+            if not await repository.organization_exists(tx, org):
+                raise NotFound
+            tx.audit("org.access", "organization", org, detail={"request": request})
+        return inside
+
+    async def refused(self, caller: Principal, client: Client, request: str, permission: str) -> None:
+        async with self._system(caller.actor(client)) as tx:
+            tx.audit("access.denied", detail={"request": request, "permission": permission}, outcome="DENIED")
+
     async def profile(self, caller: Principal) -> Profile:
-        async with self._system(_actor(caller)) as tx:
+        async with self._system(caller.actor()) as tx:
             return Profile(
                 await repository.by_id(tx, caller.user_id),
                 await repository.organizations(tx, caller.user_id),
                 await repository.memberships(tx, caller.user_id, caller.org_id),
-                await repository.permissions(tx, caller.user_id, caller.org_id, caller.is_super_admin),
+                sorted(p for p in MATRIX if caller.scope(p)),
             )
 
     async def sessions(self, caller: Principal, page: Page) -> tuple[Sequence[Row[Any]], UUID | None]:
-        async with self._system(_actor(caller)) as tx:
+        async with self._system(caller.actor()) as tx:
             rows = await repository.sessions(tx, caller.user_id, page.limit + 1, page.after)
         return rows[: page.limit], rows[page.limit - 1].id if len(rows) > page.limit else None
 
     async def end_session(self, caller: Principal, session: UUID, client: Client) -> None:
-        async with self._system(_actor(caller, client)) as tx:
+        async with self._system(caller.actor(client)) as tx:
             if not await repository.revoke(tx, caller.user_id, session):
                 raise NotFound
             tx.audit("auth.logout", "session", session)
 
     async def change_password(self, caller: Principal, current: str, new: str, client: Client) -> None:
-        async with self._system(_actor(caller)) as tx:
+        async with self._system(caller.actor()) as tx:
             user = await repository.by_id(tx, caller.user_id)
         await self._limiter.check(ACCOUNT, user.email.lower())
         if not await self._passwords.verify(user.password_hash, current):
-            async with self._system(_actor(caller, client)) as tx:
+            async with self._system(caller.actor(client)) as tx:
                 tx.audit("auth.password", "user", user.id, outcome="DENIED")
             raise ValidationFailed("current_password", "This is not your current password")
         problem = "Choose a different password" if new == current else password_problem(new, user.email)
         if problem:
             raise ValidationFailed("new_password", problem)
         hashed = await self._passwords.hash(new)
-        async with self._system(_actor(caller, client)) as tx:
+        async with self._system(caller.actor(client)) as tx:
             if (await repository.lock(tx, user.id)).password_hash != user.password_hash:
                 raise ValidationFailed("current_password", "The password was changed at the same time")
             await repository.set_password(tx, user.id, hashed, "ACTIVE")
@@ -223,11 +245,6 @@ async def temporary_password(system: UnitOfWork, email: str, *, reset: bool = Fa
             await repository.revoke_all(tx, user.id)
         tx.audit("auth.temporary_password", "user", user.id)
     return password
-
-
-def _actor(caller: Principal, client: Client | None = None) -> Actor:
-    address = client.address if client else None
-    return Actor("USER", str(caller.user_id), caller.org_id, caller.user_id, address)
 
 
 def _as_user(tx: Transaction, user: UUID) -> Actor:

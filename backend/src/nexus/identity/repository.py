@@ -48,13 +48,9 @@ _ORGANIZATIONS = text(
     " WHERE o.status = 'ACTIVE' ORDER BY oldest.id"
 )
 _MEMBERSHIPS = text(
-    "SELECT m.id, m.user_id, u.email, u.display_name, m.team_id, m.role_id AS role FROM nexus.memberships m"
-    " JOIN nexus.users u ON u.id = m.user_id WHERE m.user_id = :user AND m.org_id = :org ORDER BY m.id"
-)
-_PERMISSIONS = text(
-    "SELECT DISTINCT permission FROM nexus.role_permissions WHERE (role_id = 'SUPER_ADMIN' AND :admin)"
-    " OR role_id IN (SELECT role_id FROM nexus.memberships WHERE user_id = :user AND org_id = :org)"
-    " ORDER BY permission"
+    "SELECT m.id, m.org_id, m.user_id, u.email, u.display_name, m.team_id, m.role_id AS role"
+    " FROM nexus.memberships m JOIN nexus.users u ON u.id = m.user_id "
+    " WHERE m.user_id = :user AND m.org_id = :org ORDER BY m.id"
 )
 _OPEN = text(
     "INSERT INTO nexus.sessions (user_id, org_id, family_hash, refresh_hash, user_agent, expires_at)"
@@ -88,12 +84,13 @@ _REVOKE_ALL = text(
     " AND id IS DISTINCT FROM CAST(:keep AS uuid)"
 )
 _CALLER = text(
-    "SELECT u.status, u.is_super_admin, EXISTS (SELECT FROM nexus.memberships m"
-    " JOIN nexus.organizations o ON o.id = m.org_id AND o.status = 'ACTIVE'"
-    " WHERE m.user_id = u.id AND m.org_id = CAST(:org AS uuid)) AS member"
+    "SELECT u.status, u.is_super_admin, ARRAY(SELECT m.role_id || ':' || coalesce(m.team_id::text, '')"
+    " FROM nexus.memberships m JOIN nexus.organizations o ON o.id = m.org_id AND o.status = 'ACTIVE'"
+    " WHERE m.user_id = u.id AND m.org_id = CAST(:org AS uuid)) AS roles"
     " FROM nexus.sessions s JOIN nexus.users u ON u.id = s.user_id"
     " WHERE s.id = :id AND s.user_id = :user AND s.revoked_at IS NULL AND s.expires_at > now()"
 )
+_ORGANIZATION = text("SELECT id FROM nexus.organizations WHERE id = :id AND status <> 'DELETED'")
 
 UserRow = Row[Any]
 
@@ -137,14 +134,6 @@ async def memberships(tx: Transaction, user: UUID, org: UUID | None) -> Sequence
     return (await tx.connection.execute(_MEMBERSHIPS, {"user": user, "org": org})).all()
 
 
-async def permissions(tx: Transaction, user: UUID, org: UUID | None, admin: bool) -> Sequence[str]:
-    return (
-        (await tx.connection.execute(_PERMISSIONS, {"user": user, "org": org, "admin": admin}))
-        .scalars()
-        .all()
-    )
-
-
 async def open_session(
     tx: Transaction, user: UUID, org: UUID | None, token: RefreshToken, agent: str | None
 ) -> Row[Any]:
@@ -176,3 +165,7 @@ async def revoke_all(tx: Transaction, user: UUID, keep: UUID | None = None) -> N
 async def caller(tx: Transaction, user: UUID, session: UUID, org: UUID | None) -> Row[Any] | None:
     """Runs with the role of the API at every request, so an ended session is refused at once."""
     return (await tx.connection.execute(_CALLER, {"id": session, "user": user, "org": org})).one_or_none()
+
+
+async def organization_exists(tx: Transaction, org: UUID) -> bool:
+    return (await tx.connection.execute(_ORGANIZATION, {"id": org})).scalar() is not None
