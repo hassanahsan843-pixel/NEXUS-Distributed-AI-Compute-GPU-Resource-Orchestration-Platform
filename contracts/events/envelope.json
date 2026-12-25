@@ -1,0 +1,71 @@
+{
+  "description": "What a consumer receives. It can arrive twice, late or out of order.",
+  "properties": {
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "type": {
+      "pattern": "^[a-z]+(_[a-z]+)*\\.[a-z]+(_[a-z]+)*\\.v[1-9][0-9]*$",
+      "title": "Type",
+      "type": "string"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "org_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Org Id"
+    },
+    "entity_id": {
+      "format": "uuid",
+      "title": "Entity Id",
+      "type": "string"
+    },
+    "entity_version": {
+      "minimum": 1,
+      "title": "Entity Version",
+      "type": "integer"
+    },
+    "trace_id": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Trace Id"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "type",
+    "occurred_at",
+    "org_id",
+    "entity_id",
+    "entity_version",
+    "trace_id",
+    "data"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}

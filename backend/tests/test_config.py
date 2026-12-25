@@ -10,13 +10,14 @@ from nexus.platform.config import Service, load_settings
         ("api", "NEXUS_DATABASE_URL"),
         ("scheduler", "NEXUS_DATABASE_DIRECT_URL"),
         ("worker", "NEXUS_DATABASE_DIRECT_URL"),
+        ("migrate", "NEXUS_DATABASE_OWNER_URL"),
     ],
 )
 def test_each_process_needs_its_own_database_role(
     service: Service, variable: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    other = {"NEXUS_DATABASE_URL", "NEXUS_DATABASE_DIRECT_URL"} - {variable}
-    monkeypatch.setenv(other.pop(), URL)
+    for other in {"NEXUS_DATABASE_URL", "NEXUS_DATABASE_DIRECT_URL", "NEXUS_DATABASE_OWNER_URL"} - {variable}:
+        monkeypatch.setenv(other, URL)
     with pytest.raises(SystemExit) as stop:
         load_settings(service)
     assert stop.value.code == 2
@@ -36,6 +37,20 @@ def test_default_password_is_refused_outside_local(
     with pytest.raises(SystemExit):
         load_settings("api")
     assert "default" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["NEXUS_DATABASE_API_PASSWORD", "NEXUS_DATABASE_SYSTEM_PASSWORD"])
+@pytest.mark.parametrize("password", ["", "Nexus"])
+def test_roles_never_get_a_default_password(
+    name: str, password: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("NEXUS_DATABASE_OWNER_URL", URL)
+    monkeypatch.setenv(name, "long-enough")
+    load_settings("migrate")
+    monkeypatch.setenv(name, password)
+    with pytest.raises(SystemExit):
+        load_settings("migrate")
+    assert name in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

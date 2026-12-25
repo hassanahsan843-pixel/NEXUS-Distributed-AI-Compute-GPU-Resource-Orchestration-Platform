@@ -15,9 +15,9 @@ nexus/
 │   │   ├── scheduler/      live adapter around nexus_sched
 │   │   ├── execution/  training/  checkpoint/  recovery/
 │   │   ├── autoscaler/  intelligence/  monitoring/  billing/
-│   │   ├── platform/       database, outbox, events, storage, config, telemetry
-│   │   └── main_api.py  main_scheduler.py  main_worker.py
-│   └── migrations/         Alembic
+│   │   ├── platform/       database, migrations (Alembic, in SQL), outbox, events, storage, config, telemetry
+│   │   └── main_api.py  main_scheduler.py  main_worker.py  main_migrate.py
+│   └── tests/              unit tests; tests/database needs PostgreSQL
 ├── scheduler/src/nexus_sched/   pure library
 │   ├── algorithms/  policies/  placement/  optimization/
 │   └── simulator/
@@ -35,7 +35,7 @@ nexus/
 └── docker-compose.yml
 ```
 
-Allocation (`allocation/` in the blueprint) lives in `backend/.../scheduler`, because it needs the database and `nexus_sched` must not. Unit tests sit beside each package.
+Allocation (`allocation/` in the blueprint) lives in `backend/.../scheduler`, because it needs the database and `nexus_sched` must not. Migrations are part of the package, because the image that runs a version also brings its schema.
 
 ### Rules inside a module
 
@@ -46,15 +46,17 @@ Each module has `router.py` (HTTP only), `service.py` (use cases, the public int
 ```python
 async with uow(actor) as tx:              # BEGIN; SET LOCAL nexus.org_id, nexus.user_id
     job = await jobs.create(tx, spec)     # domain change
-    tx.emit("job.submitted.v1", job)      # row in outbox_events
-    tx.audit("job.submit", job)           # row in audit_logs
+    tx.emit(JobSubmitted(...), entity_id=job.id, entity_version=1)   # row in outbox_events
+    tx.audit("job.submit", "job", job.id)                            # row in audit_logs
 # COMMIT, or everything is rolled back
 ```
 
 - No network call is made inside a transaction.
 - Default isolation is READ COMMITTED with explicit row locks.
 - `statement_timeout` is 5 s for the API and 15 s for the scheduler. `lock_timeout` is 2 s.
-- Deadlock and serialization errors are retried up to three times with random delay.
+- Deadlock and serialization errors are retried up to three times with random delay. For this, the work is passed as a function: `uow.run(actor, work)`.
+- Events and audit entries are written last, when the changed rows are locked. So the events of one entity get IDs in its order.
+- A refused action is audited in a unit of work of its own.
 
 ### Lock order
 
@@ -316,7 +318,8 @@ Each timer claims rows with `FOR UPDATE SKIP LOCKED`, so several replicas can ru
 | Stall detection | 60 s |
 | Autoscaler | 30 s |
 | Usage metering | 5 min |
-| Retention, orphan cleanup, partition creation | daily |
+| Retention, partition creation | hourly, in small steps |
+| Orphan cleanup | daily |
 
 ## 12. Algorithms and data structures
 

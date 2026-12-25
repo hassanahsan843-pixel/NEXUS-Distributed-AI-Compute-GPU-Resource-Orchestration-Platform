@@ -104,7 +104,7 @@ Driver, CUDA and PyTorch versions are recorded together as one tested set. The l
 
 Goal: stages 1 to 3 finish within 5 minutes, all within 20.
 
-Each stage is a task in `Taskfile.yml`, and `.github/workflows/ci.yml` only calls these tasks, so every stage also runs locally. `main` is protected: changes need a pull request with a green "CI passed" check, also from administrators; approvals are not required while one person works on the project. Tools for the frontend, Go, migrations and event schemas join with the first code that needs them. Comparison with the previous API version starts with `v0.1.0`; before that the contract may change freely.
+Each stage is a task in `Taskfile.yml`, and `.github/workflows/ci.yml` only calls these tasks, so every stage also runs locally. `main` is protected: changes need a pull request with a green "CI passed" check, also from administrators; approvals are not required while one person works on the project. Tools for the frontend, Go and event schemas join with the first code that needs them. Comparison with the previous API version starts with `v0.1.0`; before that the contract may change freely.
 
 ### Later
 
@@ -119,7 +119,7 @@ A self-hosted runner on the laptop is not connected to a public repository, beca
 
 ### Release and rollback
 
-1. Migrations run first as a Helm hook, in the expand step only. The old version must work with the new schema.
+1. Migrations run first as a Helm hook, in the expand step only. The owner of the tables must be allowed to create a role with `BYPASSRLS`; where a hosted PostgreSQL forbids that, an administrator creates `nexus_api` and `nexus_system` beforehand. The old version must work with the new schema.
 2. Rolling update. New pods must pass their readiness check.
 3. The smoke test submits a job and waits for completion.
 4. On failure, `helm upgrade` with automatic rollback returns to the previous revision. The database is not rolled back; the contract step comes one release later, for this reason.

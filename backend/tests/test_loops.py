@@ -27,7 +27,7 @@ async def test_stop_waits_for_the_round_and_a_stuck_round_is_noticed() -> None:
         await release.wait()
         finished = True
 
-    loop = Loop("l", 60, work)
+    loop = Loop("l", 0.001, work)
     task = asyncio.create_task(loop.run())
     await begun.wait()
     await asyncio.sleep(0.05)

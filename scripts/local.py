@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ENV = ROOT / ".env"
 SECRETS = {
     "NEXUS_POSTGRES_PASSWORD": 24,
+    "NEXUS_DATABASE_API_PASSWORD": 24,
+    "NEXUS_DATABASE_SYSTEM_PASSWORD": 24,
     "NEXUS_REDIS_PASSWORD": 24,
     "NEXUS_S3_ACCESS_KEY": 10,
     "NEXUS_S3_SECRET_KEY": 24,
@@ -178,13 +180,6 @@ def seed() -> int:
         "-v",
         "ON_ERROR_STOP=1",
     ]
-    code, out = run(*psql, "-c", "SELECT to_regclass('nexus.organizations') IS NOT NULL")
-    if code:
-        print(out, file=sys.stderr)
-        return 1
-    if out != "t":
-        print("seed data: skipped, the tables are created from G1-T04 on")
-        return 0
     code, out = run(*psql, "-f", "-", stdin=(ROOT / "infrastructure/seed/local.sql").read_text(encoding="utf-8"))
     print(out or "seed data: loaded", file=sys.stderr if code else sys.stdout)
     return int(code != 0)

@@ -57,6 +57,8 @@ Order is guaranteed only within a key. The local setup uses one broker with repl
 
 **Publishing.** The relay reads unpublished rows in ID order, sends them, and marks them only after Kafka has confirmed. A crash between the two steps causes a duplicate, never a loss. One relay is active at a time, chosen by advisory lock, which preserves order per key. IDs are assigned before commit, so two transactions on *different* entities can appear in either order; changes to the *same* entity are serialized by its row lock.
 
+**Until generation 3** the relay in the worker process calls the consumers directly, with the same rules: it marks an event after all consumers have handled it. If one fails, only later events with the same key wait.
+
 **Consuming.** In one transaction: insert into `processed_events`; if the row exists, skip; apply the effect; commit. Then commit the Kafka offset. For effects outside the database, such as email, the event ID is used as the idempotency key.
 
 **Failure.** A temporary error is retried in place, 5 times over about 30 seconds. A permanent error, or one that lasts longer, sends the event to the dead-letter topic and to `dead_letter_events`, and the partition moves on. Admins can replay it. Replay is safe because consumers remove duplicates.
@@ -65,4 +67,4 @@ Order is guaranteed only within a key. The local setup uses one broker with repl
 
 ## 5. Versioning
 
-Adding an optional field keeps the version. Removing a field, or changing its meaning, creates `.v2`. Both versions are published until no consumer uses the old one. Each event has a JSON Schema in `contracts/events/`, and CI refuses an incompatible change.
+Adding an optional field keeps the version. Removing a field, or changing its meaning, creates `.v2`. Both versions are published until no consumer uses the old one. Each event is a class in the module that sends it. `task events` writes its JSON Schema to `contracts/events/`, and CI fails if the two differ, so every change of the form is visible in the review. The automatic comparison with the previous release starts with `v0.1.0`.

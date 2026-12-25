@@ -1,4 +1,4 @@
-"""Connection pool. The unit of work with the tenant setting follows in G1-T05."""
+"""Connection pool. Queries go through the unit of work (uow.py), which sets the tenant."""
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine

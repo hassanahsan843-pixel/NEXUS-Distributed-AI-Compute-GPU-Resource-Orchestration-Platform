@@ -91,14 +91,16 @@ erDiagram
 
 | Gen | Tables |
 |---|---|
-| 1 | organizations, users, teams, roles, role_permissions, memberships, invitations, sessions, api_keys, audit_logs, node_pools, bootstrap_tokens, nodes, gpus, queues, job_transitions, jobs, job_events, outbox_events, idempotency_keys, datasets, dataset_versions (the last two are empty until Gen 4 but referenced by jobs) |
+| 1 | organizations, users, teams, roles, role_permissions, memberships, invitations, sessions, api_keys, audit_logs, node_pools, bootstrap_tokens, nodes, gpus, queues, job_transitions, jobs, job_events, outbox_events, processed_events, dead_letter_events, idempotency_keys, datasets, dataset_versions (the last two are empty until Gen 4 but referenced by jobs) |
 | 2 | quotas, scheduling_policies, job_attempts, allocations, allocation_gpus, scheduling_decisions |
-| 3 | secrets, container_images, processed_events, dead_letter_events |
+| 3 | secrets, container_images |
 | 4 | training_runs, training_metrics, models, model_versions, workload_history |
 | 5 | checkpoints, checkpoint_files, incidents, incident_events |
 | 6 | capacity_reservations, scaling_events |
 | 7 | predictor_versions, predictions |
 | 8 | cost_rates, usage_records, budgets |
+
+Migration `0001` delivers generation 1. `role_permissions` stays empty until G1-T07.
 
 ## 3. How the required concepts are used
 
@@ -112,10 +114,10 @@ erDiagram
 | Transactions | Placement, admission, state change with event and audit |
 | Optimistic concurrency | `version` in jobs, queues and quotas; returned as ETag, required in `If-Match` |
 | Pessimistic locks | Allocation only, in the fixed order given in the [LLD](../architecture/LLD.md#lock-order) |
-| Row-level security | Every tenant table; closed when no tenant is set |
+| Row-level security | Every tenant table; closed when no tenant is set. No role may use a partition directly, because the policies would not apply |
 | Partitioning | By month: decisions, training metrics, usage, audit |
 | Connection pooling | SQLAlchemy pool per process, at most 60 connections in total. PgBouncer in transaction mode only if replicas make it necessary; the scheduler always connects directly |
-| Migrations | Alembic, in expand, migrate, contract steps, so that the previous release keeps working |
+| Migrations | Alembic, in expand, migrate, contract steps, so that the previous release keeps working. A test compares the result with `schema.sql` |
 
 ## 4. Protection against double allocation
 

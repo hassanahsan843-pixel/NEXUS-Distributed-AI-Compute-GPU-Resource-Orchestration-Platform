@@ -8,11 +8,13 @@ vars:
   COMPOSE: docker compose
   UV_IMAGE: ghcr.io/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
   # Linux container: Windows application control can block programs in .venv, and the backend runs on Linux.
-  DEV: >-
+  DEV_OPTIONS: >-
     docker run --rm --memory 1500m --cpus 4 -v "{{.ROOT_DIR}}:/repo" -w /repo/backend
     -v nexus-dev-venv:/venv -v nexus-dev-cache:/cache -e UV_PROJECT_ENVIRONMENT=/venv -e UV_CACHE_DIR=/cache -e UV_HTTP_TIMEOUT=120
     -e PYTHONDONTWRITEBYTECODE=1 -e COVERAGE_FILE=/tmp/coverage -e RUFF_CACHE_DIR=/cache/ruff -e MYPY_CACHE_DIR=/cache/mypy
-    -e PYTHONPATH=/repo/backend/src -e UV_NO_INSTALL_PROJECT=1 {{.UV_IMAGE}} uv run --quiet --locked
+    -e PYTHONPATH=/repo/backend/src -e UV_NO_INSTALL_PROJECT=1
+  DEV_RUN: '{{.UV_IMAGE}} uv run --quiet --locked'
+  DEV: '{{.DEV_OPTIONS}} {{.DEV_RUN}}'
 
   GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
   SEMGREP: semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
@@ -50,7 +52,7 @@ tasks:
   logs: { desc: Follow the logs, deps: [env], cmds: ["{{.COMPOSE}} --profile observe logs --follow --tail 50"] }
 
   # ---- checks. GitHub runs the same tasks, so a result here is a result there (infrastructure specification, section 6)
-  check: { desc: "Stages 1 to 3: everything a change must pass before a commit", cmds: [task: lint, task: test, task: contract] }
+  check: { desc: "Stages 1 to 3: everything a change must pass before a commit", cmds: [task: lint, task: test, task: contract, task: schema, task: "test:database"] }
   lint:
     desc: "Stage 1: format, lint, types, module boundaries"
     cmds:
@@ -66,7 +68,7 @@ tasks:
     cmds: ['docker run --rm --network none -v "{{.ROOT_DIR}}:/repo:ro" {{.GITLEAKS}} git /repo --no-banner --redact']
   test:
     desc: "Stage 2: unit tests"
-    cmds: ["{{.DEV}} pytest --cov --cov-report=term-missing:skip-covered tests ../scripts/test_local.py"]
+    cmds: ["{{.DEV}} pytest --cov --cov-report=term-missing:skip-covered --ignore=tests/database tests ../scripts/test_local.py"]
   contract:
     desc: "Stage 3: API and worker contracts, agreement of the documents"
     cmds:
@@ -74,7 +76,25 @@ tasks:
         {{.DEV}} sh -c 'openapi-spec-validator ../docs/api/openapi.yaml &&
         python -m grpc_tools.protoc -I ../docs/api --descriptor_set_out=/dev/null ../docs/api/worker.proto && echo "worker.proto: OK" &&
         python ../scripts/check_docs.py --check'
+  events:
+    desc: Write the JSON Schemas of the events to contracts/events
+    cmds:
+      - >-
+        {{.DEV}} python -c 'import json, pathlib, nexus.main_worker; from nexus.platform.events import schemas;
+        [pathlib.Path("../contracts/events", n).write_text(json.dumps(s, indent=2) + chr(10)) for n, s in schemas().items()]'
   schema: { desc: "Stage 3: guarantees of the database schema, with contention", cmds: [bash docs/database/verify.sh] }
+  test:database:
+    desc: "Stage 3: migrations up and down, roles, isolation of the tenants, in a temporary PostgreSQL"
+    vars: { DB: nexus-test-database, POSTGRES: { sh: "grep -om1 'postgres:18.*' docker-compose.yml" } }
+    cmds:
+      - docker rm --force --volumes {{.DB}} > /dev/null 2>&1 || true
+      - defer: docker rm --force --volumes {{.DB}} > /dev/null
+      - >-
+        docker run --quiet --detach --name {{.DB}} --memory 1g --tmpfs /var/lib/postgresql -e POSTGRES_USER=nexus_owner
+        -e POSTGRES_PASSWORD=test-only -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 {{.POSTGRES}} postgres -c fsync=off > /dev/null
+      - >-
+        {{.DEV_OPTIONS}} --network container:{{.DB}} -e TEST_DATABASE_URL=postgresql://nexus_owner:test-only@127.0.0.1:5432/postgres
+        {{.DEV_RUN}} pytest tests/database
   test:integration:
     desc: "Stage 4: the running platform (PROFILE=core|events|storage|observe)"
     deps: [build]

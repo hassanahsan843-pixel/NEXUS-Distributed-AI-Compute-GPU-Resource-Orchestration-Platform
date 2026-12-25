@@ -22,7 +22,7 @@ jobs:
         include:
           - { name: 1 fast, tasks: lint secrets, minutes: 10 }
           - { name: 2 unit, tasks: test, minutes: 10 }
-          - { name: 3 contract, tasks: contract schema, minutes: 10 }
+          - { name: 3 contract, tasks: "contract schema test:database", minutes: 10 }
           - { name: 4 integration, tasks: "test:integration PROFILE=observe", minutes: 20 }
           - { name: 5 security code, tasks: "security:code security:packages", minutes: 10 }
           - { name: 5 security image, tasks: "security:image", minutes: 15 }

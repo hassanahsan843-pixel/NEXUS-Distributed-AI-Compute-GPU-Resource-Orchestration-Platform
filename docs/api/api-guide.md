@@ -16,7 +16,7 @@ During implementation, FastAPI generates its own OpenAPI document. CI compares i
 | Organization | Taken from the access token or API key. A user in several organizations chooses one when requesting a token. Super Admins may set `X-Org-Id`; this is audited |
 | Lists | `limit` and `cursor`. A page has `items` and `next_cursor`. No total count, because it is expensive |
 | Changes | `If-Match` with the ETag for queues and quotas. A mismatch returns 409 |
-| Repeatable requests | `Idempotency-Key` on creation; required when submitting a job. The same key with a different body returns 409 `IDEMPOTENCY_MISMATCH`. Keys last 24 hours |
+| Repeatable requests | `Idempotency-Key` on creation; required when submitting a job. The same key with a different body returns 409 `IDEMPOTENCY_MISMATCH`. Keys last 24 hours. An answer with a secret that is shown only once is not stored |
 | Tracing | `traceparent` is accepted. Each response has `X-Trace-Id` |
 
 ## 2. Authentication

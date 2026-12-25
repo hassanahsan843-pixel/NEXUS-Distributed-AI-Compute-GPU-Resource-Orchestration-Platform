@@ -892,9 +892,14 @@ CREATE TABLE idempotency_keys (
 -- ---------------------------------------------------------------- partitions
 -- A daily task creates partitions two months ahead and drops those past retention.
 -- The default partitions catch rows if that task fails; an alert fires if they are not empty.
-CREATE FUNCTION ensure_month_partition(parent text, month date) RETURNS void LANGUAGE plpgsql AS $$
+-- The daily task runs as nexus_system, which owns no tables, so the function runs as its owner.
+CREATE FUNCTION ensure_month_partition(parent text, month date) RETURNS void
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE a date := date_trunc('month', month)::date;
 BEGIN
+  IF NOT EXISTS (SELECT FROM pg_partitioned_table p JOIN pg_class c ON c.oid = p.partrelid
+                 WHERE c.relnamespace = 'nexus'::regnamespace AND c.relname = parent) THEN
+    RAISE EXCEPTION '% is not a partitioned table', parent USING ERRCODE = 'invalid_parameter_value'; END IF;
   EXECUTE format('CREATE TABLE IF NOT EXISTS nexus.%I PARTITION OF nexus.%I FOR VALUES FROM (%L) TO (%L)',
     parent || '_' || to_char(a, 'YYYYMM'), parent, a, (a + interval '1 month')::date);
 END $$;
@@ -973,5 +978,17 @@ GRANT INSERT, UPDATE ON teams, invitations, api_keys, secrets, queues, quotas, b
 GRANT INSERT, UPDATE, DELETE ON memberships TO nexus_api;
 GRANT DELETE ON secrets, capacity_reservations TO nexus_api;
 GRANT UPDATE (revoked_at) ON sessions TO nexus_api;
+
+REVOKE EXECUTE ON FUNCTION ensure_month_partition FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ensure_month_partition TO nexus_system;
+-- Policies protect a partitioned table only when it is queried itself, not its partitions. So nobody may
+-- use a partition directly. Partitions created later have no privileges to begin with.
+DO $$
+DECLARE p regclass;
+BEGIN
+  FOR p IN SELECT oid FROM pg_class WHERE relnamespace = 'nexus'::regnamespace AND relispartition AND relkind = 'r' LOOP
+    EXECUTE format('REVOKE ALL ON %s FROM nexus_api, nexus_system', p);
+  END LOOP;
+END $$;
 
 COMMIT;
