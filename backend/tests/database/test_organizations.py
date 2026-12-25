@@ -65,7 +65,7 @@ async def test_every_role_at_every_endpoint(person: Person, owner: asyncpg.Conne
                 assert outcome(response) in ((200, None), (201, None), (409, "NAME_TAKEN")), (role, path)
             checked += 1
             refused += not allowed
-    assert (checked, refused) == (100, 33)
+    assert (checked, refused) == (120, 33)
     assert (
         await owner.fetchval("SELECT count(*) FROM nexus.audit_logs WHERE action = 'access.denied'")
         == refused
@@ -81,8 +81,12 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
         ("invitation_id", "invitations"),
         ("api_key_id", "api_keys"),
         ("pool_id", "node_pools"),
+        ("node_id", "nodes"),
     ):
         foreign[name] = str(await owner.fetchval(f"SELECT id FROM nexus.{table} WHERE org_id = $1", UUID(B)))
+    foreign["gpu_id"] = str(
+        await owner.fetchval("SELECT id FROM nexus.gpus WHERE node_id = $1", UUID(foreign["node_id"]))
+    )
     foreign["session_id"] = str(
         await owner.fetchval(
             "SELECT s.id FROM nexus.sessions s JOIN nexus.users u ON u.id = user_id WHERE email LIKE 'b@%'"
@@ -112,7 +116,7 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
             expected = (404, "NOT_FOUND") if permitted else (403, "NOT_PERMITTED")
             assert outcome(response) == expected, (method, path)
             checked += 1
-    assert checked == 9
+    assert checked == 11
     assert await rows() == before
     invite = await client.post(
         "/invitations", json=BODIES["createInvitation"] | {"team_id": foreign["team_id"]}

@@ -164,7 +164,9 @@ Without step 3, containers that started after the backup would be unknown, and t
 | GPU not visible | `nvidia-smi` in Windows first, then `task test:gpu`; update the driver or WSL |
 | "An Application Control policy has blocked this file" | Windows blocks programs in `.venv`. Use `task lint` and `task test`, which run the tools in a container |
 | Docker cannot resolve names (`dns error`, `i/o timeout`), but Windows can | Restart Docker Desktop. This stops the containers of all projects |
-| Node stays REGISTERING | Certificate or time problem: see the agent log. The api does not see a connection that TLS refuses |
+| Node stays REGISTERING | Certificate or time problem: see the agent log. The api does not see a connection that TLS refuses. If the agent is connected, see the api log for "a report of an agent is not usable" |
+| Node is SUSPECT or LOST | No heartbeat for 15 s or 45 s: see the agent log. It becomes READY by itself when the agent is back |
+| Many nodes stay SUSPECT, "mass loss of heartbeats" in the worker log | More than half went silent together, so the fault is probably at the api or the network. No node becomes LOST until most are back |
 | The agent stops with "needs a new token" or "was refused" | Its certificate has ended or the node was removed. Create a new bootstrap token; for this computer run `task agent` |
 | "A node with this host name is active" | The node lost its certificate while the old one is valid. Wait until it ends (at most 24 h), then use a new token |
 | Job stays QUEUED | Open the job: the reason is stated for each node |

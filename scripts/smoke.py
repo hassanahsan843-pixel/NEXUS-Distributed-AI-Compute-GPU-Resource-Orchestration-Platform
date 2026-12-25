@@ -23,7 +23,7 @@ import local
 BASE = {name: 41900 + i for i, name in enumerate(local.PORTS)}
 # Runs in the api container, which has the packages: registers a node, connects, then fails without a certificate.
 AGENT = """
-import sys, grpc
+import sys, uuid, grpc
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization as s
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -32,9 +32,11 @@ ca, base = open('/var/lib/nexus/ca/ca.crt', 'rb').read(), '/nexus.worker.v1.'
 key = ec.generate_private_key(ec.SECP256R1())
 pem = key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption())
 csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([])).sign(key, hashes.SHA256())
-node = pb.Inventory(hostname='smoke-node', cpu_total_millis=1000, memory_total_bytes=2**30)
+node = pb.Inventory(hostname='smoke-node', version=1, cpu_total_millis=1000, memory_total_bytes=2**30)
 ask = pb.RegisterRequest(bootstrap_token=sys.stdin.read().strip(), agent_version='1', inventory=node,
     certificate_signing_request=csr.public_bytes(s.Encoding.PEM))
+hello = pb.AgentMessage(session_id=str(uuid.uuid4()),
+    hello=pb.Hello(agent_version='1', protocol_version=1, inventory=node))
 def channel(port, *login):
     return grpc.secure_channel(f'localhost:{port}', grpc.ssl_channel_credentials(ca, *login))
 def register():
@@ -44,7 +46,7 @@ def register():
 def connect(*login):
     call = channel(8002, *login).stream_stream(base + 'AgentControl/Connect', pb.AgentMessage.SerializeToString,
         pb.ControlMessage.FromString)
-    return next(call(iter([pb.AgentMessage(hello=pb.Hello(agent_version='1', protocol_version=1))]), timeout=10))
+    return next(call(iter([hello]), timeout=10))
 chain = register().certificate_chain
 print(connect(pem, chain).WhichOneof('body'))
 for again in (register, connect):
@@ -249,6 +251,9 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
 
     check("an agent gets an identity once and connects with it", agent)
 
+    def state(hostname: str) -> str:
+        return dc(*psql, "-c", f"SELECT state FROM nexus.nodes WHERE hostname = '{hostname}'")
+
     def real_agent() -> bool:
         """The image as `task agent` starts it, with the GPU of this computer if it has one."""
         os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = values["second token"]
@@ -263,11 +268,17 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
 
         if not eventually(lambda: connections() == 1, 30):
             raise AssertionError(lines()[-3:])
-        node = "SELECT state, cpu_total_millis > 0, mem_total_bytes > 0, disk_total_bytes > 0, simulated,"
-        node += " last_heartbeat_at IS NOT NULL FROM nexus.nodes WHERE hostname = 'nexus-local'"
+        node = "SELECT cpu_total_millis > 0, mem_total_bytes > mem_available_bytes, disk_total_bytes > disk_free_bytes,"
+        node += " simulated, (SELECT count(*) FROM nexus.gpus g WHERE g.node_id = n.id AND NOT (health = 'HEALTHY'"
+        node += " AND mem_used_bytes IS NOT NULL AND temperature_c > 0 AND power_watts > 0)),"
+        node += " (SELECT count(*) FROM nexus.gpus g WHERE g.node_id = n.id)"
+        node += " FROM nexus.nodes n WHERE hostname = 'nexus-local'"
         [inventory] = [x for x in lines() if x["message"] == "inventory"]
         print(f"     the agent found {inventory['gpus'] or 'no GPU'}")
-        if (row := dc(*psql, "-c", node)) != "REGISTERING|t|t|t|f|t" or bool(inventory["gpus"]) != local.has_gpu():
+        if not eventually(lambda: state("nexus-local") == "READY", 15):
+            raise AssertionError(state("nexus-local"))
+        row = dc(*psql, "-c", node)
+        if row != f"t|t|t|f|0|{len(inventory['gpus'])}" or bool(inventory["gpus"]) != local.has_gpu():
             raise AssertionError((row, inventory))
         dc("restart", "api")
         key = dc("--profile", "agent", "exec", "-T", "agent", "sh", "-c", "ls /var/lib/nexus/*/; id -u").split()
@@ -277,8 +288,12 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
 
     check("the agent image registers this computer and comes back after a restart of the api", real_agent)
 
+    def simulated_states() -> str:
+        count = "SELECT state || ' ' || count(*) FROM nexus.nodes WHERE simulated GROUP BY state ORDER BY state"
+        return dc(*psql, "-c", count)
+
     def simulated() -> bool:
-        """TC-INT-05 with `task sim`. The GPUs come from the agents until the control plane stores them (G1-T12)."""
+        """TC-INT-05 with `task sim`."""
         os.environ["NEXUS_AGENT_BOOTSTRAP_TOKEN"] = local.tokens("reference", 20, [*COMPOSE, *psql])
         begin = time.monotonic()
         dc("--profile", "sim", "up", "-d", "--no-deps", "--wait", "--wait-timeout", "90", "sim-agents")
@@ -298,17 +313,46 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
             dc("--profile", "sim", "ps", "-q", "sim-agents"),
         )[1]
         print(f"     20 nodes after {time.monotonic() - begin:.0f} s: {used}")
-        sums = "SELECT count(*), sum(cpu_total_millis), sum(mem_total_bytes), count(last_heartbeat_at)"
-        found = dc(*psql, "-c", sums + " FROM nexus.nodes WHERE simulated")
+        if not eventually(lambda: simulated_states() == "READY 20", 20):
+            raise AssertionError(simulated_states())
+        sums = "SELECT count(*), sum(cpu_total_millis), sum(mem_total_bytes) FROM nexus.nodes WHERE simulated"
+        found = dc(*psql, "-c", sums)
         real = dc(
             *psql, "-c", "SELECT string_agg(hostname, ',' ORDER BY hostname) FROM nexus.nodes WHERE NOT simulated"
         )
-        gpus = sum(len(x["gpus"]) for x in named("inventory"))
-        if (found, real, gpus) != ("20|500000|2000000000000|20", "nexus-local,smoke-node", 80):
+        gpus = dc(
+            *psql, "-c", "SELECT count(*), count(sampled_at) FROM nexus.gpus g JOIN nexus.nodes n ON n.id = node_id"
+            " WHERE simulated AND health = 'HEALTHY'"
+        )  # fmt: skip
+        if (found, real, gpus) != ("20|500000|2000000000000", "nexus-local,smoke-node", "80|80"):
             raise AssertionError((found, real, gpus))
         return not named("not connected")
 
-    check("20 simulated nodes with 80 GPUs connect and are marked as simulated", simulated)
+    check("20 simulated nodes with 80 GPUs are ready and marked as simulated", simulated)
+
+    def silence() -> bool:
+        """TC-INT-04 with the real times, and then a loss of 20 nodes at once."""
+        began = time.monotonic()
+        dc("--profile", "agent", "stop", "agent")
+        reached = {}
+        for wanted in ("SUSPECT", "LOST"):
+            if not eventually(lambda: state("nexus-local") == wanted, 50):  # noqa: B023  used at once
+                raise AssertionError((wanted, state("nexus-local"), reached))
+            reached[wanted] = round(time.monotonic() - began)
+        # The last heartbeat was up to 5 s before the stop, which itself takes a moment.
+        print(f"     a silent node: {reached}")
+        if not (9 <= reached["SUSPECT"] <= 22 and 39 <= reached["LOST"] <= 52):
+            raise AssertionError(reached)
+        dc("--profile", "sim", "kill", "sim-agents")
+        time.sleep(50)
+        if simulated_states() != "SUSPECT 20" or "mass loss of heartbeats" not in dc("logs", "worker"):
+            raise AssertionError(simulated_states())
+        dc(*local.compose_files(), "--profile", "agent", "--profile", "sim", "start", "agent", "sim-agents")
+        if not eventually(lambda: (simulated_states(), state("nexus-local")) == ("READY 20", "READY"), 40):
+            raise AssertionError((simulated_states(), state("nexus-local")))
+        return "has ended" in dc("logs", "worker")
+
+    check("a silent node is lost and comes back, but not 20 at once", silence)
 
     def reachable() -> bool:
         """From this computer, with the CA certificate as an agent has it."""
@@ -344,7 +388,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
     check(
         "migrating again changes nothing",
         lambda: (
-            '"schema_version": "0004"' in dc("run", "--rm", "migrate")
+            '"schema_version": "0005"' in dc("run", "--rm", "migrate")
             and dc(*psql, "-c", "SELECT count(*) FROM nexus.organizations") == "2"
         ),
     )

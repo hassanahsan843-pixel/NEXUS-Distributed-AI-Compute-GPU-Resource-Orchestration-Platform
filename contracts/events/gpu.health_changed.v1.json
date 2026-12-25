@@ -1,0 +1,47 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "node_id": {
+      "format": "uuid",
+      "title": "Node Id",
+      "type": "string"
+    },
+    "uuid": {
+      "title": "Uuid",
+      "type": "string"
+    },
+    "from_health": {
+      "enum": [
+        "HEALTHY",
+        "DEGRADED",
+        "UNHEALTHY",
+        "MISSING"
+      ],
+      "title": "From Health",
+      "type": "string"
+    },
+    "to_health": {
+      "enum": [
+        "HEALTHY",
+        "DEGRADED",
+        "UNHEALTHY",
+        "MISSING"
+      ],
+      "title": "To Health",
+      "type": "string"
+    },
+    "reason": {
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "node_id",
+    "uuid",
+    "from_health",
+    "to_health",
+    "reason"
+  ],
+  "title": "GpuHealthChanged",
+  "type": "object"
+}

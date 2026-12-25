@@ -9,7 +9,7 @@ async def _heartbeat() -> None:
 
 
 def main() -> None:
-    run("scheduler", lambda _: [Loop("heartbeat", 5, _heartbeat)])
+    run("scheduler", lambda *_: [Loop("heartbeat", 5, _heartbeat)])
 
 
 if __name__ == "__main__":

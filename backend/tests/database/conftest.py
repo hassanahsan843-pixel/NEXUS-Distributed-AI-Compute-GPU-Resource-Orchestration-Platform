@@ -22,6 +22,8 @@ from nexus.platform.health import Health
 from nexus.platform.migrate import migrate
 from nexus.platform.ratelimit import RateLimiter, connect
 
+from .agent_client import agent, authority, server, token  # noqa: F401  fixtures
+
 ADMIN = os.environ.get("TEST_DATABASE_URL", "")  # postgresql://owner:password@host:port/postgres
 API, SYSTEM = "api-role-password", "system-role-password"
 A, B = "00000000-0000-0000-0000-00000000000a", "00000000-0000-0000-0000-00000000000b"
@@ -180,8 +182,8 @@ def person(browser: Connect, owner: asyncpg.Connection) -> Person:
             " VALUES ($1, uuid_send($2), uuid_send($2), now() + interval '1 hour') RETURNING id", user, uuid4()
         )  # fmt: skip
         client = browser()
-        token = Tokens("1" * 64).issue(Claims(user, session, UUID(org) if role else None))
-        client.headers["Authorization"] = f"Bearer {token}"
+        access = Tokens("1" * 64).issue(Claims(user, session, UUID(org) if role else None))
+        client.headers["Authorization"] = f"Bearer {access}"
         return client
 
     return create

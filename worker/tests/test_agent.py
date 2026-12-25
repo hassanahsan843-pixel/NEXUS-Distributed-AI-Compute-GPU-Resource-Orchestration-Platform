@@ -322,7 +322,7 @@ async def test_a_failing_driver_does_not_remove_the_gpus(
     monkeypatch.setattr(module, "INVENTORY_SECONDS", 1)
     async with Running(config):
         await control.until(lambda: control.bodies("heartbeat"))
-        driver.gpus[0]["fails"] = {"utilization": nvml.NVML_ERROR_UNKNOWN}
+        driver.gpus[0]["fails"] = {"Temperature": nvml.NVML_ERROR_UNKNOWN}
         await control.until(lambda: control.bodies("gpu_event"))
         driver.init_error = nvml.NVML_ERROR_UNKNOWN
         await asyncio.sleep(2.5)
