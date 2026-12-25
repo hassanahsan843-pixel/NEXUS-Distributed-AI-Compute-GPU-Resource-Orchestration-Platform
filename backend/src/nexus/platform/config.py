@@ -1,5 +1,6 @@
 """Settings from NEXUS_* environment variables. A process that is configured wrongly does not start."""
 
+import os
 import sys
 from typing import Literal
 from urllib.parse import unquote, urlsplit
