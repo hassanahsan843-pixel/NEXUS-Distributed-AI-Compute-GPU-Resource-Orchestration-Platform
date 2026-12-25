@@ -91,8 +91,8 @@ tasks:
     desc: "Stage 3: migrations up and down, roles, isolation of the tenants, events and login, with PostgreSQL and Redis"
     deps:   # three servers, so that the parts can run at once. New files belong to the last part
       - { task: database-part, vars: { PART: login, FILES: "tests/database/test_login.py tests/database/test_organizations.py" } }
-      - { task: database-part, vars: { PART: events, FILES: "tests/database/test_relay.py tests/database/test_idempotency.py" } }
-      - { task: database-part, vars: { PART: ledger, FILES: "tests/database --ignore=tests/database/test_login.py --ignore=tests/database/test_organizations.py --ignore=tests/database/test_relay.py --ignore=tests/database/test_idempotency.py" } }
+      - { task: database-part, vars: { PART: events, FILES: "tests/database/test_relay.py tests/database/test_idempotency.py tests/database/test_api_keys.py" } }
+      - { task: database-part, vars: { PART: ledger, FILES: "tests/database --ignore=tests/database/test_login.py --ignore=tests/database/test_organizations.py --ignore=tests/database/test_relay.py --ignore=tests/database/test_idempotency.py --ignore=tests/database/test_api_keys.py" } }
   database-part:
     internal: true
     vars:

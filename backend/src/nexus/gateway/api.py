@@ -7,13 +7,20 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, Request
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from nexus.identity.router import create_key_router
 from nexus.identity.router import create_router as identity_router
 from nexus.identity.service import Identity
 from nexus.identity.tokens import Tokens
 from nexus.organization.router import create_router as organization_router
 from nexus.organization.service import Organizations
 from nexus.platform.config import Settings
-from nexus.platform.errors import NotAuthenticated, NotFound, NotPermitted, PasswordChangeRequired
+from nexus.platform.errors import (
+    NotAuthenticated,
+    NotFound,
+    NotPermitted,
+    PasswordChangeRequired,
+    ScopeMissing,
+)
 from nexus.platform.http import client_of
 from nexus.platform.logging import log_context
 from nexus.platform.ratelimit import Limit, RateLimiter
@@ -54,11 +61,16 @@ def install_api(
             yield
             return
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not token:
+        if scheme.lower() == "bearer" and token:
+            principal = await identity.authenticate(token.strip())
+        elif key := request.headers.get("x-api-key"):
+            principal = await identity.authenticate_key(key)
+        else:
             raise NotAuthenticated
-        principal = await identity.authenticate(token.strip())
         request.state.principal = principal
-        await limiter.check(READS if request.method == "GET" else CHANGES, str(principal.user_id))
+        await limiter.check(
+            READS if request.method == "GET" else CHANGES, str(principal.key_id or principal.user_id)
+        )
         if principal.must_change_password and operation not in WITH_TEMPORARY_PASSWORD:
             raise PasswordChangeRequired
         client, name = client_of(request), f"{request.method} {getattr(route, 'path', '')}"
@@ -69,6 +81,10 @@ def install_api(
             if (chosen := request.headers.get("x-org-id")) is not None:
                 principal = await identity.enter(principal, _uuid(chosen), client, name)
                 request.state.principal = principal
+            if principal.key_id and permission == "self" and operation != "getMe":
+                raise NotPermitted("This needs a login, not an API key")
+            if principal.key_id and permission != "self" and permission not in principal.scopes:
+                raise ScopeMissing(f"This needs the scope {permission}")
             if permission != "self" and not principal.scope(permission):
                 raise NotPermitted(f"This needs the permission {permission}")
             with log_context(org_id=str(principal.org_id) if principal.org_id else None):
@@ -79,6 +95,7 @@ def install_api(
 
     api = APIRouter(prefix=PREFIX, dependencies=[Depends(guard)])
     api.include_router(identity_router(identity))
+    api.include_router(create_key_router(identity))
     api.include_router(organization_router(Organizations(own, every)))
     app.include_router(api)
 

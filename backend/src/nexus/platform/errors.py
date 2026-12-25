@@ -46,6 +46,11 @@ class NotPermitted(NexusError):
     title = "You are not permitted to do this"
 
 
+class ScopeMissing(NotPermitted):
+    code = "SCOPE_MISSING"
+    title = "The API key does not have this scope"
+
+
 class OrganizationRequired(NexusError):
     status = 400
     code = "ORGANIZATION_REQUIRED"

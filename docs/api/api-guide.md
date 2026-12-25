@@ -77,6 +77,15 @@ Rules for roles and invitations:
 - A new team gets a queue of the same name. A name that a team or queue of the organization already has returns 409 `NAME_TAKEN`.
 - Every refusal is written to the audit log.
 
+Rules for API keys:
+
+- A key has the form `nxk_<id>_<secret>`. It is in the answer to `POST /api-keys` and nowhere else; lists show `nxk_<id>`. The database holds only its SHA-256 value.
+- Scopes are permissions from the table above. The creator must have each of them, except `apikey:manage`, which no key can have. If the owner later loses a right, the key loses it too.
+- Without the scope the answer is 403 `SCOPE_MISSING`. `GET /me` works with every key; passwords, sessions and invitations need a login.
+- A key works only in the organization where it was made, also for a Super Admin, and not with `X-Org-Id`.
+- A key ends when it expires or is revoked, or when its owner is disabled or leaves the organization. After a return the old keys stay void.
+- If a request has both a bearer token and a key, the token counts. The time of the last use is exact to a minute.
+
 ## 4. Errors
 
 Errors follow RFC 9457 (`application/problem+json`):

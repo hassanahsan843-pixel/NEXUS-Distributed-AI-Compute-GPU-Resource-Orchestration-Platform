@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, Header, Query, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from nexus.platform.errors import InvalidCursor, NotPermitted, OrganizationRequired
@@ -88,13 +88,17 @@ class Principal:
     """The authenticated caller. The gateway sets it before any endpoint runs."""
 
     user_id: UUID
-    session_id: UUID
+    session_id: UUID | None  # None: the caller uses an API key
     org_id: UUID | None
     is_super_admin: bool
     must_change_password: bool
     assignments: tuple[Assignment, ...] = ()
+    key_id: UUID | None = None
+    scopes: frozenset[str] = frozenset()  # of the API key; it never has more rights than its owner
 
     def scope(self, permission: str) -> Scope:
+        if self.key_id and permission not in self.scopes:
+            return Scope()
         return scope_of(permission, self.assignments, super_admin=self.is_super_admin)
 
     def require(self, permission: str, team: UUID | None) -> None:
@@ -105,6 +109,17 @@ class Principal:
             )
 
     @property
+    def sees_all(self) -> bool:
+        """A Super Admin works in every organization, but an API key only in its own."""
+        return self.is_super_admin and self.key_id is None
+
+    @property
+    def session(self) -> UUID:
+        if self.session_id is None:
+            raise NotPermitted("This needs a login, not an API key")
+        return self.session_id
+
+    @property
     def organization(self) -> UUID:
         if self.org_id is None:
             raise OrganizationRequired
@@ -112,6 +127,8 @@ class Principal:
 
     def actor(self, client: Client | None = None) -> Actor:
         address = client.address if client else None
+        if self.key_id:
+            return Actor("API_KEY", str(self.key_id), self.org_id, self.user_id, address)
         return Actor("USER", str(self.user_id), self.org_id, self.user_id, address)
 
 
@@ -122,6 +139,9 @@ def _principal(request: Request) -> Principal:
 
 FromClient = Annotated[Client, Depends(client_of)]
 Caller = Annotated[Principal, Depends(_principal)]
+RepeatKey = Annotated[
+    str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128, pattern="^[!-~]+$")
+]
 
 
 @dataclass(frozen=True, slots=True)

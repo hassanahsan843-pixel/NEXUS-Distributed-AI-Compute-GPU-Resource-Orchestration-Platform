@@ -43,7 +43,7 @@ class Organizations:
 
     # ---- organizations
     async def list(self, caller: Principal, page: Page) -> Slice:
-        uow = self._system if caller.is_super_admin else self._api
+        uow = self._system if caller.sees_all else self._api
         async with uow(caller.actor()) as tx:
             return _cut(await repository.organizations(tx, page.limit + 1, page.after), page)
 
@@ -80,7 +80,7 @@ class Organizations:
 
     @staticmethod
     def _inside(caller: Principal, org: UUID) -> Principal:
-        if org != caller.org_id and not caller.is_super_admin:
+        if org != caller.org_id and not caller.sees_all:
             raise NotFound  # the same answer as for one that does not exist
         return replace(caller, org_id=org)
 
@@ -142,6 +142,7 @@ class Organizations:
             await repository.remove_member(tx, caller.org_id, member)
             # Otherwise somebody could prepare a way back.
             await repository.withdraw_all_by(tx, caller.org_id, before.user_id)
+            await repository.revoke_keys(tx, caller.org_id, before.user_id)
             detail = {"user": str(before.user_id), "role": before.role}
             tx.audit("member.remove", "membership", member, detail=detail)
 

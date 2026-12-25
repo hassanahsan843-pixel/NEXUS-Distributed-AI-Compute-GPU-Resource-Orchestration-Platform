@@ -173,6 +173,12 @@ def test_generated_api_agrees_with_the_contract(make_app: AppFactory) -> None:
                 assert (operation["operationId"] in PUBLIC) == public, path
 
 
+WRONG: tuple[dict[str, str], ...] = (
+    {},
+    {"Authorization": "Bearer x.y.z"},
+    {"Authorization": "Basic YTpi"},
+    {"X-API-Key": "nxk_x"},
+)
 BODIES: dict[str, dict[str, Any]] = {
     "changePassword": {"current_password": "x", "new_password": "x" * 12},
     "createOrganization": {"name": "New one", "slug": "new-one"},
@@ -182,6 +188,7 @@ BODIES: dict[str, dict[str, Any]] = {
     "updateMember": {"role": "VIEWER"},
     "createInvitation": {"email": "new@example.test", "role": "VIEWER"},
     "acceptInvitation": {"token": "x"},
+    "createApiKey": {"name": "script", "scopes": ["org:read"]},
 }
 
 
@@ -205,11 +212,11 @@ async def test_every_endpoint_needs_a_login_unless_it_is_public(make_app: AppFac
         for path, methods in app.openapi()["paths"].items():
             for method, operation in methods.items():
                 if path.startswith(PREFIX) and operation["operationId"] not in PUBLIC:
-                    for headers in ({}, {"Authorization": "Bearer x.y.z"}, {"Authorization": "Basic YTpi"}):
+                    for headers in WRONG:
                         address = re.sub(r"\{\w+\}", str(uuid4()), path)
                         body = BODIES.get(operation["operationId"])  # valid, or the answer could be about it
                         response = await c.request(method, address, headers=headers, json=body)
                         check_problem(response, 401, "NOT_AUTHENTICATED")
                         assert response.headers["WWW-Authenticate"] == "Bearer"
                         checked += 1
-    assert checked == 3 * 20
+    assert checked == 4 * 23

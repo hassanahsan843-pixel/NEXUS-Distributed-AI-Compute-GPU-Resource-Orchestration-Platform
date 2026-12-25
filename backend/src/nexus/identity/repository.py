@@ -1,15 +1,17 @@
 """SQL of the identity module.
 
-Except for `caller` it runs with the system role, which sees all tenants. So every query names its user.
+Except for `caller` and the management of API keys it runs with the system role, which sees all tenants. So
+every query names its user.
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Row, text
 
-from nexus.identity.domain import SESSION_IDLE, SESSION_LONGEST, RefreshToken
+from nexus.identity.domain import SESSION_IDLE, SESSION_LONGEST, ApiKey, RefreshToken
 from nexus.platform.uow import Transaction
 
 _BY_EMAIL = text(
@@ -49,7 +51,7 @@ _ORGANIZATIONS = text(
 )
 _MEMBERSHIPS = text(
     "SELECT m.id, m.org_id, m.user_id, u.email, u.display_name, m.team_id, m.role_id AS role"
-    " FROM nexus.memberships m JOIN nexus.users u ON u.id = m.user_id "
+    " FROM nexus.memberships m JOIN nexus.users u ON u.id = m.user_id"
     " WHERE m.user_id = :user AND m.org_id = :org ORDER BY m.id"
 )
 _OPEN = text(
@@ -91,6 +93,35 @@ _CALLER = text(
     " WHERE s.id = :id AND s.user_id = :user AND s.revoked_at IS NULL AND s.expires_at > now()"
 )
 _ORGANIZATION = text("SELECT id FROM nexus.organizations WHERE id = :id AND status <> 'DELETED'")
+
+_BY_KEY = text(
+    "SELECT k.id, k.user_id, k.org_id, k.scopes, k.secret_hash, u.status, u.is_super_admin,"
+    " ARRAY(SELECT m.role_id || ':' || coalesce(m.team_id::text, '')"
+    " FROM nexus.memberships m JOIN nexus.organizations o ON o.id = m.org_id AND o.status = 'ACTIVE'"
+    " WHERE m.user_id = k.user_id AND m.org_id = k.org_id) AS roles"
+    " FROM nexus.api_keys k JOIN nexus.users u ON u.id = k.user_id"
+    " WHERE k.prefix = :prefix AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())"
+)
+# Once a minute is exact enough, and a busy key does not write at every request.
+_KEY_USED = text(
+    "UPDATE nexus.api_keys SET last_used_at = now()"
+    " WHERE id = :id AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')"
+)
+_ADD_KEY = text(
+    "INSERT INTO nexus.api_keys (org_id, user_id, name, prefix, secret_hash, scopes, expires_at)"
+    " VALUES (:org, :user, :name, :prefix, :hash, :scopes, :expires)"
+    " RETURNING id, user_id, name, prefix, scopes, expires_at, last_used_at, created_at"
+)
+_KEYS = text(
+    "SELECT id, user_id, name, prefix, scopes, expires_at, last_used_at, created_at FROM nexus.api_keys"
+    " WHERE org_id = :org AND (:everyone OR user_id = :user) AND revoked_at IS NULL"
+    " AND (CAST(:after AS uuid) IS NULL OR id > :after) ORDER BY id LIMIT :limit"
+)
+_REVOKE_KEY = text(
+    "UPDATE nexus.api_keys SET revoked_at = now()"
+    " WHERE org_id = :org AND id = :id AND (:everyone OR user_id = :user) AND revoked_at IS NULL"
+    " RETURNING id"
+)
 
 UserRow = Row[Any]
 
@@ -169,3 +200,36 @@ async def caller(tx: Transaction, user: UUID, session: UUID, org: UUID | None) -
 
 async def organization_exists(tx: Transaction, org: UUID) -> bool:
     return (await tx.connection.execute(_ORGANIZATION, {"id": org})).scalar() is not None
+
+
+async def by_key(tx: Transaction, key: ApiKey) -> Row[Any] | None:
+    return (await tx.connection.execute(_BY_KEY, {"prefix": key.prefix})).one_or_none()
+
+
+async def key_used(tx: Transaction, key: UUID) -> None:
+    await tx.connection.execute(_KEY_USED, {"id": key})
+
+
+async def add_key(
+    tx: Transaction,
+    org: UUID,
+    user: UUID,
+    name: str,
+    key: ApiKey,
+    scopes: Sequence[str],
+    expires: datetime | None,
+) -> Row[Any]:
+    row = {"org": org, "user": user, "name": name, "prefix": key.prefix, "hash": key.hash}
+    return (await tx.connection.execute(_ADD_KEY, row | {"scopes": list(scopes), "expires": expires})).one()
+
+
+async def keys(
+    tx: Transaction, org: UUID, user: UUID, everyone: bool, limit: int, after: UUID | None
+) -> Sequence[Row[Any]]:
+    row = {"org": org, "user": user, "everyone": everyone, "limit": limit, "after": after}
+    return (await tx.connection.execute(_KEYS, row)).all()
+
+
+async def revoke_key(tx: Transaction, org: UUID, user: UUID, everyone: bool, key: UUID) -> bool:
+    row = {"org": org, "user": user, "everyone": everyone, "id": key}
+    return (await tx.connection.execute(_REVOKE_KEY, row)).scalar() is not None

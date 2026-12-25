@@ -2,13 +2,11 @@
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
-import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from test_gateway import BODIES
 from test_permissions import documented
@@ -17,49 +15,9 @@ from nexus.identity.tokens import Claims, Tokens
 from nexus.platform.housekeeping import housekeeping
 from nexus.platform.permissions import ROLES
 
-from .conftest import A, B, Connect
+from .conftest import A, B, Connect, Person
 
-Person = Callable[..., Awaitable[httpx.AsyncClient]]
 OPERATIONS = {"get", "post", "patch", "delete", "put"}
-
-
-@pytest.fixture
-def person(browser: Connect, owner: asyncpg.Connection) -> Person:
-    """Somebody who is logged in: with a role in an organization, with none, or as a Super Admin."""
-
-    async def create(
-        email: str, role: str | None = None, org: str = A, team: UUID | None = None, admin: bool = False
-    ) -> httpx.AsyncClient:
-        user = await owner.fetchval(
-            "INSERT INTO nexus.users (email, display_name, is_super_admin) VALUES ($1, 'x', $2) RETURNING id",
-            email,
-            admin,
-        )
-        if role:
-            await owner.execute(
-                "INSERT INTO nexus.memberships (org_id, user_id, team_id, role_id) VALUES ($1, $2, $3, $4)",
-                org,
-                user,
-                team,
-                role,
-            )
-        session = await owner.fetchval(
-            "INSERT INTO nexus.sessions (user_id, refresh_hash, family_hash, expires_at)"
-            " VALUES ($1, uuid_send($2), uuid_send($2), now() + interval '1 hour') RETURNING id", user, uuid4()
-        )  # fmt: skip
-        client = browser()
-        token = Tokens("1" * 64).issue(Claims(user, session, UUID(org) if role else None))
-        client.headers["Authorization"] = f"Bearer {token}"
-        return client
-
-    return create
-
-
-@pytest.fixture
-async def team(api_engine: AsyncEngine, owner: asyncpg.Connection) -> UUID:
-    """The team of organization A."""
-    found: UUID = await owner.fetchval("SELECT id FROM nexus.teams WHERE org_id = $1", UUID(A))
-    return found
 
 
 async def member_of(client: httpx.AsyncClient) -> str:
@@ -107,7 +65,7 @@ async def test_every_role_at_every_endpoint(person: Person, owner: asyncpg.Conne
                 assert outcome(response) in ((200, None), (201, None), (409, "NAME_TAKEN")), (role, path)
             checked += 1
             refused += not allowed
-    assert (checked, refused) == (70, 25)
+    assert (checked, refused) == (85, 25)
     assert (
         await owner.fetchval("SELECT count(*) FROM nexus.audit_logs WHERE action = 'access.denied'")
         == refused
@@ -121,6 +79,7 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
         ("team_id", "teams"),
         ("membership_id", "memberships"),
         ("invitation_id", "invitations"),
+        ("api_key_id", "api_keys"),
     ):
         foreign[name] = str(await owner.fetchval(f"SELECT id FROM nexus.{table} WHERE org_id = $1", UUID(B)))
     foreign["session_id"] = str(
@@ -132,7 +91,7 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
     await owner.execute("UPDATE nexus.sessions SET expires_at = now() + interval '1 day'")
 
     async def rows() -> list[str]:
-        tables = ("organizations", "teams", "memberships", "invitations", "sessions")
+        tables = ("organizations", "teams", "memberships", "invitations", "api_keys", "sessions")
         found = []
         for table in tables:
             condition = "id" if table == "organizations" else "org_id"
@@ -150,7 +109,7 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
             response = await client.request(method, address, json=BODIES.get(operation["operationId"]))
             assert outcome(response) == (404, "NOT_FOUND"), (method, path)
             checked += 1
-    assert checked == 7
+    assert checked == 8
     assert await rows() == before
     invite = await client.post(
         "/invitations", json=BODIES["createInvitation"] | {"team_id": foreign["team_id"]}

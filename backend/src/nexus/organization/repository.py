@@ -60,6 +60,12 @@ _ADMINISTRATORS = text(
 )
 _CHANGE_ROLE = text("UPDATE nexus.memberships SET role_id = :role WHERE org_id = :org AND id = :id")
 _REMOVE_MEMBER = text("DELETE FROM nexus.memberships WHERE org_id = :org AND id = :id")
+# When the last membership is gone. Otherwise the keys would work again after a new invitation.
+_REVOKE_KEYS = text(
+    "UPDATE nexus.api_keys SET revoked_at = now() WHERE org_id = :org AND user_id = :user"
+    " AND revoked_at IS NULL"
+    " AND NOT EXISTS (SELECT FROM nexus.memberships WHERE org_id = :org AND user_id = :user)"
+)
 _ADD_MEMBER = text(
     "INSERT INTO nexus.memberships (org_id, user_id, team_id, role_id) VALUES (:org, :user, :team, :role)"
     " ON CONFLICT (org_id, user_id, team_id) DO NOTHING RETURNING id"
@@ -166,6 +172,10 @@ async def change_role(tx: Transaction, org: UUID | None, member: UUID, role: str
 
 async def remove_member(tx: Transaction, org: UUID | None, member: UUID) -> None:
     await tx.connection.execute(_REMOVE_MEMBER, {"org": org, "id": member})
+
+
+async def revoke_keys(tx: Transaction, org: UUID | None, user: UUID) -> None:
+    await tx.connection.execute(_REVOKE_KEYS, {"org": org, "user": user})
 
 
 async def add_member(tx: Transaction, org: UUID, user: UUID, team: UUID | None, role: str) -> UUID | None:

@@ -5198,6 +5198,10 @@ components:
         id:
           type: string
           format: uuid
+        user_id:
+          type: string
+          format: uuid
+          description: Owner. The key never has more rights than the owner
         name:
           type: string
         prefix:
@@ -5217,6 +5221,7 @@ components:
           format: date-time
       required:
       - id
+      - user_id
       - name
       - prefix
       - scopes
@@ -5226,10 +5231,16 @@ components:
       properties:
         name:
           type: string
+          minLength: 1
+          maxLength: 80
         scopes:
           type: array
+          minItems: 1
+          maxItems: 50
+          description: Permissions of the matrix that the caller has, except apikey:manage
           items:
             type: string
+            maxLength: 40
         expires_at:
           type: string
           format: date-time
@@ -5244,9 +5255,9 @@ components:
           $ref: '#/components/schemas/ApiKey'
         secret:
           type: string
+          description: The key itself. Only in the first answer, missing when the request is repeated
       required:
       - key
-      - secret
     Secret:
       type: object
       properties:

@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 
 from nexus.platform.http import Email, Input, KnownEmail, Membership
 
@@ -72,4 +72,34 @@ class Session(BaseModel):
 
 class SessionPage(BaseModel):
     items: list[Session]
+    next_cursor: str | None = None
+
+
+class ApiKeyCreate(Input):
+    name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00-\x1f]+$"),
+    ]
+    scopes: Annotated[list[Annotated[str, Field(max_length=40)]], Field(min_length=1, max_length=50)]
+    expires_at: AwareDatetime | None = None
+
+
+class ApiKey(BaseModel):
+    id: UUID
+    user_id: UUID
+    name: str
+    prefix: str
+    scopes: list[str]
+    expires_at: datetime | None = None
+    last_used_at: datetime | None = None
+    created_at: datetime
+
+
+class ApiKeyCreated(BaseModel):
+    key: ApiKey
+    secret: str | None = None
+
+
+class ApiKeyPage(BaseModel):
+    items: list[ApiKey]
     next_cursor: str | None = None

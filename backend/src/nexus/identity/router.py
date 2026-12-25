@@ -6,6 +6,10 @@ from uuid import UUID
 from fastapi import APIRouter, Cookie, Response
 
 from nexus.identity.schemas import (
+    ApiKey,
+    ApiKeyCreate,
+    ApiKeyCreated,
+    ApiKeyPage,
     LoginRequest,
     Me,
     PasswordChange,
@@ -17,7 +21,7 @@ from nexus.identity.schemas import (
     User,
 )
 from nexus.identity.service import Grant, Identity
-from nexus.platform.http import Caller, FromClient, Paging, cursor_of, needs, problems
+from nexus.platform.http import Caller, FromClient, Paging, RepeatKey, cursor_of, needs, problems
 
 COOKIE = "nexus_refresh"
 # Sent only to the login endpoints. Browsers accept Secure cookies from http://localhost.
@@ -84,7 +88,7 @@ def create_router(identity: Identity) -> APIRouter:
         responses=problems(401, 403, 409, 429),
     )
     async def logout(caller: Caller, client: FromClient, response: Response) -> None:
-        await identity.end_session(caller, caller.session_id, client)
+        await identity.end_session(caller, caller.session, client)
         response.delete_cookie(COOKIE, **COOKIE_OPTIONS)
 
     @router.get(
@@ -142,5 +146,50 @@ def create_router(identity: Identity) -> APIRouter:
     )
     async def revoke(session_id: UUID, caller: Caller, client: FromClient) -> None:
         await identity.end_session(caller, session_id, client)
+
+    return router
+
+
+def create_key_router(identity: Identity) -> APIRouter:
+    router = APIRouter(tags=["Organizations"])
+
+    @router.get(
+        "/api-keys",
+        operation_id="listApiKeys",
+        openapi_extra=needs("apikey:manage"),
+        summary="List API keys without secrets",
+        response_model_exclude_none=True,
+        responses=problems(400, 401, 403, 429),
+    )
+    async def keys(caller: Caller, page: Paging) -> ApiKeyPage:
+        rows, last = await identity.keys(caller, page)
+        items = [ApiKey.model_validate(row, from_attributes=True) for row in rows]
+        return ApiKeyPage(items=items, next_cursor=cursor_of(last) if last else None)
+
+    @router.post(
+        "/api-keys",
+        operation_id="createApiKey",
+        openapi_extra=needs("apikey:manage"),
+        summary="Create an API key; the secret is returned once",
+        status_code=201,
+        response_model_exclude_none=True,
+        responses=problems(400, 401, 403, 409, 422, 429),
+    )
+    async def create(
+        data: ApiKeyCreate, caller: Caller, client: FromClient, response: Response, repeat: RepeatKey = None
+    ) -> ApiKeyCreated:
+        response.headers["Cache-Control"] = "no-store"
+        return await identity.create_key(caller, data, repeat, client)
+
+    @router.delete(
+        "/api-keys/{api_key_id}",
+        operation_id="revokeApiKey",
+        openapi_extra=needs("apikey:manage"),
+        summary="Revoke an API key",
+        status_code=204,
+        responses=problems(401, 403, 404, 409, 429),
+    )
+    async def revoke(api_key_id: UUID, caller: Caller, client: FromClient) -> None:
+        await identity.revoke_key(caller, api_key_id, client)
 
     return router

@@ -3,7 +3,7 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query, Response
+from fastapi import APIRouter, Query, Response
 from pydantic import AwareDatetime, BaseModel
 
 from nexus.organization.schemas import (
@@ -24,9 +24,7 @@ from nexus.organization.schemas import (
     TeamUpdate,
 )
 from nexus.organization.service import Organizations, Slice
-from nexus.platform.http import Caller, FromClient, Membership, Paging, cursor_of, needs, problems
-
-Key = Annotated[str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128, pattern="^[!-~]+$")]
+from nexus.platform.http import Caller, FromClient, Membership, Paging, RepeatKey, cursor_of, needs, problems
 
 
 def _page[P: BaseModel](form: type[P], found: Slice) -> P:
@@ -95,7 +93,9 @@ def create_router(service: Organizations) -> APIRouter:
     @router.post(
         "/teams", status_code=201, **_operation("createTeam", "Create a team", "team:create", *creating)
     )
-    async def create_team(data: TeamCreate, caller: Caller, client: FromClient, key: Key = None) -> Team:
+    async def create_team(
+        data: TeamCreate, caller: Caller, client: FromClient, key: RepeatKey = None
+    ) -> Team:
         return Team.model_validate((await service.create_team(caller, data, key, client)).body)
 
     @router.patch("/teams/{team_id}", **_operation("updateTeam", "Change a team", "team:update", *changing))
@@ -137,7 +137,7 @@ def create_router(service: Organizations) -> APIRouter:
         **_operation("createInvitation", "Invite a user", "member:manage", *creating),
     )
     async def invite(
-        data: InvitationCreate, caller: Caller, client: FromClient, response: Response, key: Key = None
+        data: InvitationCreate, caller: Caller, client: FromClient, response: Response, key: RepeatKey = None
     ) -> InvitationCreated:
         response.headers["Cache-Control"] = "no-store"
         return await service.invite(caller, data, key, client)
