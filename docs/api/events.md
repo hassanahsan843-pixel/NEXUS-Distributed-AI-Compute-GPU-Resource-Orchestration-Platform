@@ -42,7 +42,7 @@ Order is guaranteed only within a key. The local setup uses one broker with repl
 | `allocation.released.v1` | Resources free | reason, duration | scheduler wake-up, metering | 2 |
 | `node.registered.v1` | New node | inventory | live updates, autoscaler | 1 |
 | `node.state_changed.v1` | READY, SUSPECT, LOST and so on | from, to | recovery, incidents | 1 |
-| `gpu.health_changed.v1` | Health change | GPU, reason | incidents, scheduler wake-up | 1 |
+| `gpu.health_changed.v1` | Health change | node, GPU, from, to, reason | incidents, scheduler wake-up | 1 |
 | `quota.changed.v1` | Limit edited | scope, old, new | scheduler wake-up | 2 |
 | `policy.activated.v1` | New scheduling policy | policy version | scheduler | 2 |
 | `training.progressed.v1` | At most every 10 s per run | step, epoch, latest values | live updates, stall detection | 4 |

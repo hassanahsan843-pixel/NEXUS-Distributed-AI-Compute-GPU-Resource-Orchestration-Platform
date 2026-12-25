@@ -30,6 +30,16 @@ def test_discovery_equals_nvidia_smi() -> None:
     assert f"CUDA Version: {found[0].cuda_version} " in header
 
 
+def test_an_idle_gpu_stays_healthy() -> None:
+    """Some drivers fail single queries while the GPU saves power."""
+    gpus = Gpus()
+    uuid = gpus.discover()[0][0].uuid
+    for _ in range(10):
+        [reading] = gpus.read([uuid], 200)
+        assert (reading.sample.health, reading.reason) == (HEALTHY, "")
+        time.sleep(1)
+
+
 def test_samples_follow_a_real_load() -> None:
     gpus = Gpus()
     uuid = gpus.discover()[0][0].uuid

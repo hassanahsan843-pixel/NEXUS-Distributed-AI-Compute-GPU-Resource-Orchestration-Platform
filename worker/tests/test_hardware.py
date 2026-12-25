@@ -141,18 +141,33 @@ def test_health(driver: FakeNvml) -> None:
     assert (sample.health, "2 memory errors" in reason) == (UNHEALTHY, True)
     gpu["TotalEccErrors"] = 0
 
-    gpu["fails"] = {"utilization": nvml.NVML_ERROR_UNKNOWN}
+    gpu["fails"] = {"Temperature": nvml.NVML_ERROR_UNKNOWN}
     sample, reason = read(gpus)
-    assert (sample.health, sample.HasField("utilization_pct"), bool(reason)) == (UNHEALTHY, False, True)
+    assert (sample.health, sample.HasField("temperature_c"), bool(reason)) == (UNHEALTHY, False, True)
     del gpu["fails"]
     starts = driver.starts
     assert read(gpus)[0].health == HEALTHY
     assert driver.starts == starts + 1  # NVML was started anew
 
+    gpu["fails"] = {"utilization": nvml.NVML_ERROR_GPU_IS_LOST}
+    assert read(gpus)[0].health == MISSING
     driver.gpus = []
     assert read(gpus)[0].health == MISSING
     driver.init_error = nvml.NVML_ERROR_DRIVER_NOT_LOADED
     assert read(gpus) == (pb.GpuSample(uuid=str(A2000["UUID"]), health=UNHEALTHY), "the driver is gone")
+
+
+def test_a_gpu_that_saves_power_is_healthy(driver: FakeNvml) -> None:
+    """Seen with the RTX A2000 Laptop: NVML gives the utilization only once after a start."""
+    driver.gpus, driver.saves_power = [A2000 | {"utilization": 7}], True
+    gpus = Gpus()
+    given = []
+    for _ in range(4):
+        sample, reason = read(gpus)
+        assert (sample.health, sample.temperature_c, reason) == (HEALTHY, 56, "")
+        given.append(sample.utilization_pct if sample.HasField("utilization_pct") else None)
+    assert given == [7, None, 7, None]
+    assert driver.starts == 2
 
 
 def test_the_host_agrees_with_the_operating_system(tmp_path: Path) -> None:

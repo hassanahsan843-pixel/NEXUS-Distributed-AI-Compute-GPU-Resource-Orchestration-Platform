@@ -268,7 +268,7 @@ status:
 | Item | Default |
 |---|---|
 | Heartbeat | every 5 s, with inventory version, free RAM, disk and GPU samples |
-| SUSPECT / LOST | after 15 s / 45 s without a heartbeat, by the server's clock |
+| SUSPECT / LOST | after 15 s / 45 s without a heartbeat, by the clock of the database (`NEXUS_NODE_SUSPECT_SECONDS`, `NEXUS_NODE_LOST_SECONDS`) |
 | Full inventory | on connect and when hardware changes |
 | Reconnect | exponential backoff 1–30 s with full jitter |
 | Buffer when disconnected | 10,000 messages or 20 MiB; oldest metrics are dropped first, status messages never |
@@ -276,9 +276,15 @@ status:
 | Bootstrap token | valid 1 h, one node; stays unused if the registration fails |
 | Limits | 60 registrations per minute and address, 10 renewals per minute and node, messages up to 1 MiB |
 
-If heartbeats stop for more than half of all nodes within one minute, the control plane assumes a fault on its own side. It suspends LOST transitions and raises an alert, since mass recovery would make things worse.
+If heartbeats stop for more than half of all nodes within one minute, the control plane assumes a fault on its own side. It suspends LOST transitions and raises an alert, since mass recovery would make things worse. The rule needs at least three silent nodes. When most nodes are back, the others get the full 45 s again, because they may still be on their way. The alert is an error in the log of the worker until incidents exist (G5).
 
-A node returns to READY only after: certificate valid → inventory received → unexpected containers stopped → health checks passed.
+A node returns to READY only after: certificate valid → inventory received → unexpected containers stopped → health checks passed. The health is judged for each GPU, so one bad GPU does not keep the node away.
+
+**Storing what agents report.** The api stores everything that is waiting on a stream in one transaction and confirms it only after the commit. Of several heartbeats only the newest is stored, because they are buffered while the connection is away. The node row remembers the run of the agent (session) and the highest number stored, so reports that come again have no effect. It also remembers the newest connection: an older one that is still open can no longer report. A report that cannot be used is written to the log and confirmed, since sending it again would not help; an unusable sample of one GPU does not affect the others. If the database is away, the stream ends with UNAVAILABLE and the agent keeps its reports.
+
+**GPUs of a node.** A GPU that is no longer in the inventory becomes MISSING and keeps its row. A GPU moves to another node only if its old node reported it missing, or is LOST or REMOVED. Otherwise the claim is refused and audited, because a node could take the GPUs of another one by naming their numbers. Capacity that jobs already hold is not reduced below what they hold.
+
+**Noticing silent nodes.** The worker looks every second. READY becomes SUSPECT, and SUSPECT or DRAINING becomes LOST. The change is made only if no heartbeat came in the meantime, so several workers can run. If the rounds were interrupted for more than 10 s, for example by a restart, a database outage or sleep of the computer, all nodes get the full time again.
 
 **Inside the agent.** Observing and the connection are two tasks. Observing never waits for the network: reports go into the buffer, which is in memory only, because after a restart the agent reports the current state anyway. Reports have ascending numbers and are sent again after a reconnection until the control plane confirms them. Hello and Inventory are not buffered, since each Hello brings the current inventory. NVML runs in a thread of its own; if the driver does not answer within 4 s, the heartbeats go on and report the GPUs as UNHEALTHY. If the driver fails as a whole, the GPUs known so far stay in the inventory.
 
@@ -286,7 +292,7 @@ A node returns to READY only after: certificate valid → inventory received →
 
 **Simulated nodes (T1).** One process runs the agent many times. Only the two sources of hardware data are replaced; registration, certificates, buffer and reconnection are the real ones, and the control plane has no code for this case. A cluster is a list of node shapes in JSON. `reference` has 20 equal nodes with together 80 GPUs, 500 cores and 2 TB; `mixed` has 20 nodes with 0, 3, 4 or 8 GPUs of three models. Nothing runs on such a node, so its GPUs report an idle card. The node says that it is simulated, its GPU UUIDs begin with `SIM-`, and its addresses are from 198.18.0.0/15, a range for tests. The server accepts simulated nodes only in a pool of the kind `SIMULATED`, and no others there. All nodes share the memory for waiting reports. A node that is refused does not stop the others, but the container then counts as unhealthy.
 
-**GPU health.** Critical driver errors (Xid) are not observed yet: WSL2 does not report them, so they follow with the first Linux machine (T4). A hot GPU counts as healthy again 5 degrees below the limit. A GPU becomes UNHEALTHY on failed NVML queries, critical driver errors, uncorrectable ECC errors (where available) or a temperature above the limit. It is then excluded. Running jobs are recovered only if they fail or the device disappears.
+**GPU health.** Critical driver errors (Xid) are not observed yet: WSL2 does not report them, so they follow with the first Linux machine (T4). A hot GPU counts as healthy again 5 degrees below the limit. A GPU becomes UNHEALTHY on failed NVML queries, critical driver errors, uncorrectable ECC errors (where available) or a temperature above the limit. It is then excluded. One exception: if only the utilization fails with "unknown error", the value is not available and the GPU stays healthy. The driver of the reference laptop does this while the GPU saves power, so about every second idle sample there has no utilization. Running jobs are recovered only if they fail or the device disappears.
 
 ## 9. SDK in the workload container
 
@@ -324,7 +330,7 @@ Each timer claims rows with `FOR UPDATE SKIP LOCKED`, so several replicas can ru
 
 | Timer | Interval |
 |---|---|
-| Node liveness | 5 s |
+| Node liveness | 1 s |
 | Lease expiry | 10 s |
 | Retry backoff, queue timeout, run timeout | 10 s |
 | Reconciliation | 30 s |

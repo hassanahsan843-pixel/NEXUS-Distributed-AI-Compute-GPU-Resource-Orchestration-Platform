@@ -26,7 +26,7 @@ from nexus.platform.logging import log_context
 from nexus.platform.ratelimit import Limit, RateLimiter
 from nexus.platform.uow import UnitOfWork
 from nexus.resource.router import create_router as resource_router
-from nexus.resource.service import Pools
+from nexus.resource.service import Hardware, Pools
 
 PREFIX = "/api/v1"
 _LOGIN = Limit("login-address", 10, alone=3)
@@ -99,7 +99,7 @@ def install_api(
     api.include_router(identity_router(identity))
     api.include_router(create_key_router(identity))
     api.include_router(organization_router(Organizations(own, every)))
-    api.include_router(resource_router(Pools(own, every)))
+    api.include_router(resource_router(Pools(own, every), Hardware(own, every)))
     app.include_router(api)
 
     generate = app.openapi

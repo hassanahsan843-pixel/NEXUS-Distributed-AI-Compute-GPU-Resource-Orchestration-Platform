@@ -81,6 +81,7 @@ class Source(Protocol):
 class Gpus:
     def __init__(self) -> None:
         self._ready = self._warned = False
+        self._start_again = False
         self._hot: set[str] = set()
 
     def discover(self) -> tuple[list[pb.Gpu], list[pb.GpuLink]]:
@@ -123,7 +124,8 @@ class Gpus:
         if not started:
             return [Reading(pb.GpuSample(uuid=uuid, health=UNHEALTHY), reason) for uuid in uuids]
         readings = [self._read(uuid, temperature_limit) for uuid in uuids]
-        if any(r.sample.health != HEALTHY and r.sample.uuid not in self._hot for r in readings):
+        failed = any(r.sample.health != HEALTHY and r.sample.uuid not in self._hot for r in readings)
+        if failed or self._start_again:
             self._stop()  # after a reset of the driver, only a new start of NVML sees the GPU again
         return readings
 
@@ -133,8 +135,8 @@ class Gpus:
             handle = nvml.nvmlDeviceGetHandleByUUID(uuid)
             if (memory := _memory(handle)) is not None:
                 sample.memory_used_bytes = memory.used
-            if (use := _ask(nvml.nvmlDeviceGetUtilizationRates, handle)) is not None:
-                sample.utilization_pct = use.gpu
+            if (percent := self._utilization(handle)) is not None:
+                sample.utilization_pct = percent
             heat = _ask(nvml.nvmlDeviceGetTemperature, handle, nvml.NVML_TEMPERATURE_GPU)
             if heat is not None:
                 sample.temperature_c = heat
@@ -162,6 +164,18 @@ class Gpus:
             return Reading(sample, f"{errors} memory errors that cannot be corrected")
         return Reading(sample)
 
+    def _utilization(self, handle: Any) -> float | None:
+        """While a laptop GPU saves power, its driver answers this query with "unknown error", often until
+        NVML starts again. A GPU that is really broken fails in the other queries too."""
+        try:
+            use = _ask(nvml.nvmlDeviceGetUtilizationRates, handle)
+        except nvml.NVMLError as error:
+            if error.value != nvml.NVML_ERROR_UNKNOWN:
+                raise
+            self._start_again = True
+            return None
+        return use.gpu if use is not None else None
+
     def _start(self) -> bool:
         if self._ready:
             return True
@@ -178,7 +192,7 @@ class Gpus:
         return True
 
     def _stop(self) -> None:
-        self._ready = False
+        self._ready = self._start_again = False
         try:
             nvml.nvmlShutdown()
         except nvml.NVMLError as error:

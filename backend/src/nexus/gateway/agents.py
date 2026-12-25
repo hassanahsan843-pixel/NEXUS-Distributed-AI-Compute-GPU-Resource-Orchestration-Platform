@@ -8,22 +8,26 @@ import asyncio
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import aclosing
 from datetime import UTC, datetime
+from itertools import count
 from typing import Any
 from urllib.parse import unquote
 
 import grpc
 from google.protobuf.json_format import MessageToDict
 from pydantic import BaseModel, ValidationError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from nexus.platform import worker_pb2 as pb
 from nexus.platform.errors import InvalidState, NexusError, NotAuthenticated, ValidationFailed
 from nexus.platform.logging import log_context
 from nexus.platform.ratelimit import Limit, RateLimiter
 from nexus.resource.certificates import SERVER_LIFE, CertificateAuthority, Peer, peer_of
-from nexus.resource.schemas import AgentVersion, Registration
-from nexus.resource.service import Nodes
+from nexus.resource.schemas import FullInventory, GpuEvent, Heartbeat, Hello, Registration
+from nexus.resource.service import Body, Nodes
 
 log = logging.getLogger("nexus.agents")
 PROTOCOL = 1
@@ -31,6 +35,7 @@ REGISTRATIONS = Limit("agent-registration", 60, alone=20)  # per address: many n
 RENEWALS = Limit("agent-renewal", 10)  # per node
 CONNECTIONS = Limit("agent-connection", 60)  # per node
 FIRST_MESSAGE_SECONDS = 10
+MOST_WAITING = 500  # messages of one node; also the most that one transaction stores
 LARGEST = 1024 * 1024
 OPTIONS = [
     ("grpc.max_receive_message_length", LARGEST),
@@ -48,6 +53,7 @@ _CODES = {
     422: grpc.StatusCode.INVALID_ARGUMENT,
     429: grpc.StatusCode.RESOURCE_EXHAUSTED,
 }
+_REPORTS: dict[str, type[Body]] = {"inventory": FullInventory, "heartbeat": Heartbeat, "gpu_event": GpuEvent}
 Context = grpc.aio.ServicerContext[Any, Any]
 
 
@@ -72,11 +78,20 @@ def _parse[M: BaseModel](form: type[M], message: Any, **more: object) -> M:
         raise ValidationFailed(field, first["msg"].removeprefix("Value error, ")) from None
 
 
+def _database_away(error: Exception) -> bool:
+    if isinstance(error, DBAPIError):
+        return error.connection_invalidated or isinstance(error, InterfaceError | OperationalError)
+    return isinstance(error, OSError | PoolTimeout)
+
+
 def _refusal(error: Exception) -> tuple[grpc.StatusCode, str]:
     """Code and text for the agent. Unknown errors go to the log and show nothing."""
     if isinstance(error, NexusError) and error.status in _CODES:
         fields = "; ".join(f"{e.field}: {e.message}" for e in error.errors)
         return _CODES[error.status], f"{error.code}: {fields or error.detail or error.title}"
+    if _database_away(error):  # the agents keep their reports and come again
+        log.warning("the database does not answer", extra={"reason": type(error).__name__})
+        return grpc.StatusCode.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"
     log.error("unhandled error", exc_info=error)
     return grpc.StatusCode.INTERNAL, "INTERNAL_ERROR"
 
@@ -166,9 +181,8 @@ class AgentServer:
         issued = await self._nodes.renew(peer, request.certificate_signing_request, _address(context))
         return pb.RenewCertificateResponse(certificate_chain=issued.chain, not_after=issued.not_after)
 
-    async def _connect(self, messages: AsyncIterator[Any], context: Context) -> AsyncIterator[Any]:
-        """Greets the agent and holds the stream. G1-T12 stores what it reports; until then nothing is
-        acknowledged, so the agent does not take anything for stored."""
+    async def _connect(self, messages: AsyncIterator[Any], context: Context) -> AsyncGenerator[Any]:
+        """Greets the agent, stores what it reports and confirms what is stored."""
         peer = _peer(context)
         await self._limiter.check(CONNECTIONS, str(peer.node_id))
         try:
@@ -180,27 +194,73 @@ class AgentServer:
             raise InvalidState("The first message must be Hello")
         if first.hello.protocol_version != PROTOCOL:
             raise InvalidState(f"This server speaks protocol version {PROTOCOL}")
-        version = _parse(AgentVersion, first.hello).agent_version
-        await self._nodes.connect(peer, version, _address(context))
+        hello = _parse(Hello, first.hello, session_id=first.session_id)
+        link = await self._nodes.connect(peer, hello, _address(context))
         settings = pb.Settings(gpu_temperature_limit_c=90)
         settings.heartbeat_interval.FromSeconds(5)
         settings.sample_interval.FromSeconds(5)
-        yield pb.ControlMessage(sequence=1, hello_ack=pb.HelloAck(settings=settings))
+        numbers = count(1)
+        yield pb.ControlMessage(sequence=next(numbers), hello_ack=pb.HelloAck(settings=settings))
+        # If this process is too slow, the queue is full, and gRPC slows the agent down.
+        inbox: asyncio.Queue[Any] = asyncio.Queue(MOST_WAITING)
+
+        async def receive() -> None:
+            try:
+                async for message in messages:
+                    await inbox.put(message)
+            except Exception:
+                log.info("the stream of an agent has broken", exc_info=True)
+            await inbox.put(None)
+
+        receiving = asyncio.create_task(receive())
         # TLS checks a certificate only at the start of a connection.
         left = (peer.not_after - datetime.now(UTC)).total_seconds()
+        confirmed, asked = 0, False
         try:
-            async with asyncio.timeout(left):
-                async for _ in messages:
-                    pass
+            async with asyncio.timeout(left) as life:
+                while (message := await inbox.get()) is not None:
+                    batch = [message]
+                    while not inbox.empty() and batch[-1] is not None:
+                        batch.append(inbox.get_nowait())
+                    ended = batch[-1] is None
+                    reports = [(m.sequence, _report(m)) for m in batch if m is not None]
+                    stored = await self._nodes.store(link, reports)
+                    if stored.up_to > confirmed:
+                        confirmed = stored.up_to
+                        ack = pb.Ack(up_to_sequence=confirmed)
+                        yield pb.ControlMessage(sequence=next(numbers), ack=ack)
+                    if stored.inventory_wanted and not asked:
+                        ask = pb.RequestInventory()
+                        yield pb.ControlMessage(sequence=next(numbers), request_inventory=ask)
+                    asked = stored.inventory_wanted
+                    if ended:
+                        break
         except TimeoutError:
+            if not life.expired():  # the database took too long
+                raise
             raise NotAuthenticated("The certificate has expired") from None
+        finally:
+            receiving.cancel()
 
 
-def _logged(context: Context, started: float, code: grpc.StatusCode, method: str) -> None:
+def _report(message: Any) -> Body | None:
+    """None: nothing to store. An unusable report is confirmed too: sent again, it would be no better."""
+    kind = message.WhichOneof("body")
+    if kind not in _REPORTS:  # containers and commands follow in G3-T04
+        return None
+    try:
+        return _parse(_REPORTS[kind], getattr(message, kind))
+    except ValidationFailed as error:
+        problem = {"kind": kind, "field": error.errors[0].field, "problem": error.errors[0].message}
+        log.warning("a report of an agent is not usable", extra=problem)
+        return None
+
+
+def _logged(address: str, started: float, code: grpc.StatusCode, method: str) -> None:
     extra = {
         "method": method,
         "status": code.name,
-        "address": _address(context),
+        "address": address,
         "duration_ms": round((time.perf_counter() - started) * 1000, 1),
     }
     log.info("agent request", extra=extra)
@@ -208,13 +268,14 @@ def _logged(context: Context, started: float, code: grpc.StatusCode, method: str
 
 def _unary(work: Callable[[Any, Context], Awaitable[Any]], request: Any, response: Any) -> Any:
     async def handle(message: Any, context: Context) -> Any:
-        started, code, text, answer = time.perf_counter(), grpc.StatusCode.OK, "", None
+        address, started = _address(context), time.perf_counter()
+        code, text, answer = grpc.StatusCode.OK, "", None
         with log_context(trace_id=secrets.token_hex(16)):
             try:
                 answer = await work(message, context)
             except Exception as error:
                 code, text = _refusal(error)
-            _logged(context, started, code, work.__name__.strip("_"))
+            _logged(address, started, code, work.__name__.strip("_"))
         if answer is None:
             await context.abort(code, text)
         return answer
@@ -225,21 +286,25 @@ def _unary(work: Callable[[Any, Context], Awaitable[Any]], request: Any, respons
 
 
 def _stream(
-    work: Callable[[AsyncIterator[Any], Context], AsyncIterator[Any]], request: Any, response: Any
+    work: Callable[[AsyncIterator[Any], Context], AsyncGenerator[Any]], request: Any, response: Any
 ) -> Any:
     async def handle(messages: AsyncIterator[Any], context: Context) -> AsyncIterator[Any]:
-        started, code, text = time.perf_counter(), grpc.StatusCode.OK, ""
+        # If the agent disappears during an answer, the rest of this runs when gRPC has freed the call.
+        # To ask the context then ends the whole process with a segmentation fault.
+        address, started = _address(context), time.perf_counter()
+        code, text = grpc.StatusCode.OK, ""
         with log_context(trace_id=secrets.token_hex(16)):
             try:
-                async for answer in work(messages, context):
-                    yield answer
+                async with aclosing(work(messages, context)) as answers:
+                    async for answer in answers:
+                        yield answer
             except asyncio.CancelledError:  # the agent is gone, or this process stops
                 code = grpc.StatusCode.CANCELLED
                 raise
             except Exception as error:
                 code, text = _refusal(error)
             finally:
-                _logged(context, started, code, work.__name__.strip("_"))
+                _logged(address, started, code, work.__name__.strip("_"))
         if code is not grpc.StatusCode.OK:
             await context.abort(code, text)
 

@@ -25,7 +25,7 @@ from nexus.resource.service import Nodes
 
 log = logging.getLogger(__name__)
 WARN_BEFORE = timedelta(days=60)
-LoopFactory = Callable[[AsyncEngine], Sequence[Loop]]
+LoopFactory = Callable[[AsyncEngine, Settings], Sequence[Loop]]
 
 
 def _authority(settings: Settings) -> CertificateAuthority | None:
@@ -40,7 +40,7 @@ def _authority(settings: Settings) -> CertificateAuthority | None:
 async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
     authority = _authority(settings)
     engine = create_engine(settings)
-    loops = loop_factory(engine)
+    loops = loop_factory(engine, settings)
     ready: dict[str, Check] = {"database": lambda: ping(engine)}
     system = limiter = agents = None
     if settings.service == "api" and settings.redis_url:
@@ -104,7 +104,7 @@ async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
         log.info("process stopped")
 
 
-def run(service: Service, loops: LoopFactory = lambda _: ()) -> None:
+def run(service: Service, loops: LoopFactory = lambda *_: ()) -> None:
     settings = load_settings(service)
     configure_logging(service, settings.log_level)
 

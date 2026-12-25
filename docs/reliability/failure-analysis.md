@@ -82,7 +82,7 @@ Usually caused by the job. **Advice to the user:** the measured peak and the rec
 
 ### F-16 Mass loss of heartbeats
 
-Likely a fault of the control plane or network, not of 20 machines. Transitions to LOST are suspended. After the cause is removed, nodes return by themselves. An administrator can declare nodes LOST by hand if they are really gone.
+Likely a fault of the control plane or network, not of 20 machines. Transitions to LOST are suspended if at least three nodes, and more than half of all, fell silent within one minute. After the cause is removed, nodes return by themselves. An administrator can declare nodes LOST by hand if they are really gone.
 
 ## 4. Crash points
 

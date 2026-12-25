@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     agent_port: int = Field(default=8002, ge=1, le=65535)  # mutual TLS
     agent_bootstrap_port: int = Field(default=8003, ge=1, le=65535)
     database_pool_size: int = Field(default=5, ge=4, le=20)  # the worker holds up to 4 at once
+    # Heartbeats come every 5 s.
+    node_suspect_seconds: int = Field(default=15, ge=10, le=600)
+    node_lost_seconds: int = Field(default=45, ge=20, le=3600)
     readiness_timeout_seconds: float = Field(default=2, gt=0, le=10)
     loop_stale_seconds: float = Field(default=60, ge=1, le=600)
     shutdown_grace_seconds: int = Field(default=10, ge=0, le=60)
@@ -73,6 +76,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check(self) -> "Settings":
+        if self.node_lost_seconds <= self.node_suspect_seconds:
+            raise ValueError("NEXUS_NODE_LOST_SECONDS must be more than NEXUS_NODE_SUSPECT_SECONDS")
         for field in REQUIRED[self.service]:
             if getattr(self, field) is None:
                 raise ValueError(f"NEXUS_{field.upper()} is required for the {self.service} process")

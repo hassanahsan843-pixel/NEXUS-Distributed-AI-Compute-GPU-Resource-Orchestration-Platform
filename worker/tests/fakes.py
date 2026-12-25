@@ -45,6 +45,7 @@ class FakeNvml:
         self.gpus: list[dict[str, Any]] = []
         self.init_error = self.starts = 0
         self.old_driver = False
+        self.saves_power = self.asked = False  # then the utilization is given once after each start
         self.wait: Callable[[], object] = lambda: None
         self.links: dict[tuple[int, int], int] = {}
         self.nvlinks: set[tuple[int, int]] = set()
@@ -68,6 +69,7 @@ class FakeNvml:
 
     def init(self) -> None:
         self.starts += 1
+        self.asked = False
         if self.init_error:
             raise nvml.NVMLError(self.init_error)
 
@@ -81,6 +83,9 @@ class FakeNvml:
         return value
 
     def utilization(self, gpu: dict[str, Any]) -> Any:
+        if self.saves_power and self.asked:
+            raise nvml.NVMLError(nvml.NVML_ERROR_UNKNOWN)
+        self.asked = True
         rates = nvml.c_nvmlUtilization_t()
         rates.gpu = self.answer(gpu, "utilization")
         return rates

@@ -204,6 +204,10 @@ CREATE TABLE nodes (
   network jsonb NOT NULL DEFAULT '[]',
   topology jsonb NOT NULL DEFAULT '{}',
   inventory_version bigint NOT NULL DEFAULT 0,
+  version int NOT NULL DEFAULT 1,           -- of the state, for events
+  agent_connection uuid,                    -- the newest one; reports of an older one are refused
+  agent_session uuid,                       -- one run of the agent process
+  agent_sequence bigint NOT NULL DEFAULT 0, -- everything of the session up to here is stored
   last_heartbeat_at timestamptz,
   state_changed_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -225,6 +229,7 @@ CREATE TABLE gpus (
   driver_version text,
   cuda_version text,
   health gpu_health NOT NULL DEFAULT 'HEALTHY',
+  version int NOT NULL DEFAULT 1,           -- of the health, for events
   -- latest sample; NULL means "not available", never zero
   mem_used_bytes bigint,
   utilization_pct numeric(5,2),

@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "from_state": {
+      "enum": [
+        "REGISTERING",
+        "READY",
+        "SUSPECT",
+        "LOST",
+        "DRAINING",
+        "REMOVED"
+      ],
+      "title": "From State",
+      "type": "string"
+    },
+    "to_state": {
+      "enum": [
+        "REGISTERING",
+        "READY",
+        "SUSPECT",
+        "LOST",
+        "DRAINING",
+        "REMOVED"
+      ],
+      "title": "To State",
+      "type": "string"
+    }
+  },
+  "required": [
+    "from_state",
+    "to_state"
+  ],
+  "title": "NodeStateChanged",
+  "type": "object"
+}
