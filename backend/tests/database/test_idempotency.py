@@ -12,7 +12,7 @@ from nexus.platform.uow import Actor, UnitOfWork
 
 from .conftest import A, B
 
-KEY = "key-12345678"
+REPEATED = "first-request"
 
 
 class Client:
@@ -20,7 +20,7 @@ class Client:
         self.uow, self.actor, self.pause = UnitOfWork(engine), Actor("USER", "u", UUID(org), user), 0.0
 
     async def create(
-        self, name: str, key: str = KEY, endpoint: str = "POST /teams", fail: bool = False
+        self, name: str, key: str = REPEATED, endpoint: str = "POST /teams", fail: bool = False
     ) -> Reply:
         async with self.uow(self.actor) as tx:
 
