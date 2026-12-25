@@ -1,4 +1,4 @@
-"""Process `worker`: delivers events, watches the nodes and does daily work."""
+"""Process `worker`: delivers events, checks jobs, watches the nodes and does daily work."""
 
 from collections.abc import Sequence
 from datetime import timedelta
@@ -6,6 +6,7 @@ from datetime import timedelta
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from nexus.gateway.process import run
+from nexus.job.service import VALIDATOR
 from nexus.platform.config import Settings
 from nexus.platform.housekeeping import housekeeping
 from nexus.platform.loops import Loop
@@ -13,7 +14,7 @@ from nexus.platform.relay import Consumer, Relay
 from nexus.platform.uow import UnitOfWork
 from nexus.resource.service import Liveness
 
-CONSUMERS: Sequence[Consumer] = ()  # filled by the modules, from G1-T08
+CONSUMERS: Sequence[Consumer] = (VALIDATOR,)
 
 
 def loops(engine: AsyncEngine, settings: Settings) -> Sequence[Loop]:

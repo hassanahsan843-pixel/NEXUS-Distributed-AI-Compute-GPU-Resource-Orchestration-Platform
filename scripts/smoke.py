@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import local
 
@@ -67,6 +68,34 @@ def check(name: str, test: Callable[[], object]) -> None:
         ok, note = False, f"  [{type(error).__name__}: {str(error)[-300:]}]"
     failed += not ok
     print(("PASS " if ok else "FAIL ") + name + note, flush=True)
+
+
+def call(path: str, body: str | None, token: str, headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
+    """A request to the API. Without a body it is a GET."""
+    address = f"http://127.0.0.1:{BASE['NEXUS_API_PORT']}/api/v1{path}"
+    whole = {"Authorization": f"Bearer {token}"} | headers
+    request = urllib.request.Request(address, None if body is None else body.encode(), whole)
+    try:
+        with urllib.request.urlopen(request, timeout=15) as answer:
+            return answer.status, json.loads(answer.read() or "{}")
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def post(path: str, body: dict[str, str], token: str = "") -> tuple[int, dict[str, Any]]:
+    return call(path, json.dumps(body), token, {"Content-Type": "application/json"})
+
+
+JOB = """
+name: image-classifier
+type: TRAINING
+team_id: {team}
+resources: {{cpu: 8, memory: 32Gi, gpu: 2, gpu_memory: 16Gi}}
+execution: {{framework: pytorch, image: "registry.example/vision/train:1.4", command: [python, train.py]}}
+distributed: {{strategy: DDP}}
+scheduling: {{priority: HIGH}}
+recovery: {{retries: 3, checkpointing: true}}
+"""
 
 
 def http(service: str, path: str, user: str = "") -> tuple[int, str]:
@@ -209,16 +238,6 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
             raise AssertionError("no temporary password, or a second one")
         values["temporary password"], new = found[1], "smoke test horse battery"
 
-        def post(path: str, body: dict[str, str], token: str = "") -> tuple[int, dict[str, str]]:
-            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
-            address = f"http://127.0.0.1:{BASE['NEXUS_API_PORT']}/api/v1{path}"
-            request = urllib.request.Request(address, json.dumps(body).encode(), headers)
-            try:
-                with urllib.request.urlopen(request, timeout=15) as answer:
-                    return answer.status, json.loads(answer.read() or "{}")
-            except urllib.error.HTTPError as error:
-                return error.code, json.loads(error.read())
-
         who = {"email": "admin@nexus.example"}
         code, first = post("/auth/login", who | {"password": found[1]})
         if code != 200:
@@ -233,6 +252,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
             dc("start", "redis")
         if codes != [204, 401, 200, 200, 200, 429]:
             raise AssertionError(codes)
+        values["access token"] = first["access_token"]
         path = "/node-pools/" + dc(*psql, "-c", "SELECT id FROM nexus.node_pools WHERE name = 'local'")
         code, made = post(path + "/bootstrap-tokens", {}, first["access_token"])
         if code != 201:
@@ -329,6 +349,26 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         return not named("not connected")
 
     check("20 simulated nodes with 80 GPUs are ready and marked as simulated", simulated)
+
+    def job() -> bool:
+        """The example of the API guide without its data set, as YAML, from the submission to the queue."""
+        find = "SELECT o.id || ' ' || t.id FROM nexus.teams t JOIN nexus.organizations o ON o.id = org_id"
+        org, team = dc(*psql, "-c", find + " WHERE t.name = 'vision'").split()
+        headers = {"X-Org-Id": org, "Idempotency-Key": "smoke-test", "Content-Type": "application/yaml"}
+        spec = JOB.format(team=team)
+        answers = [call("/jobs", spec, values["access token"], headers) for _ in range(2)]
+        if [code for code, _ in answers] != [202, 202] or answers[0] != answers[1]:
+            raise AssertionError(answers)
+        path = "/jobs/" + answers[0][1]["id"]
+        if not eventually(lambda: call(path, None, values["access token"], headers)[1]["state"] == "QUEUED", 10):
+            raise AssertionError(call(path, None, values["access token"], headers))
+        large = call("/jobs/validate", spec.replace("gpu: 2", "gpu: 16"), values["access token"], headers)[1]
+        if large["fit"] != "NEVER" or [e["code"] for e in large["errors"]] != ["UNSATISFIABLE"]:
+            raise AssertionError(large)
+        queues = call("/queues", None, values["access token"], headers)[1]["items"]
+        return [q["depth"] for q in queues if q["name"] == "vision"] == [1]
+
+    check("a job is accepted once, checked and waits in its queue", job)
 
     def silence() -> bool:
         """TC-INT-04 with the real times, and then a loss of 20 nodes at once."""

@@ -34,6 +34,10 @@ def _cut(rows: Rows, page: Page) -> Slice:
     return rows[: page.limit], rows[page.limit - 1].id if len(rows) > page.limit else None
 
 
+async def teams_of(tx: Transaction, org: UUID) -> Sequence[UUID]:
+    return await repository.team_ids(tx, org)
+
+
 class Organizations:
     """`api` sees only the organization of the caller. `system` sees all: it is used only where that cannot
     work, each time with a check of its own."""

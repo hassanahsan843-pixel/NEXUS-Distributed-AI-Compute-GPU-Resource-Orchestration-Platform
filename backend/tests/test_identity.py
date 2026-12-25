@@ -141,6 +141,16 @@ async def test_limits_without_redis_hold_per_process() -> None:
     await limiter.close()
 
 
+async def test_a_burst_is_smaller_than_a_minute() -> None:
+    limiter = RateLimiter(connect("redis://127.0.0.1:1/0"))
+    for _ in range(3):
+        await limiter.check(Limit("jobs", 30, burst=3), "a")
+    with pytest.raises(RateLimited) as error:
+        await limiter.check(Limit("jobs", 30, burst=3), "a")
+    assert error.value.headers["Retry-After"] in ("1", "2")
+    await limiter.close()
+
+
 async def test_many_callers_without_redis_do_not_fill_the_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("nexus.platform.ratelimit.MOST", 5)
     limiter = RateLimiter(connect("redis://127.0.0.1:1/0"))

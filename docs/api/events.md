@@ -13,7 +13,7 @@ Events tell other parts of the system what has already happened. PostgreSQL hold
   "entity_id": "0197f0c1-52aa-7d01-a3c4-9e8b7f6a5d4c",
   "entity_version": 7,
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-  "data": { "from": "QUEUED", "to": "SCHEDULED", "attempt_no": 1 }
+  "data": { "from_state": "QUEUED", "to_state": "SCHEDULED", "reason": null, "attempt_no": 1 }
 }
 ```
 

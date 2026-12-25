@@ -179,6 +179,12 @@ WRONG: tuple[dict[str, str], ...] = (
     {"Authorization": "Basic YTpi"},
     {"X-API-Key": "nxk_x"},
 )
+JOB = {
+    "name": "x",
+    "type": "BATCH",
+    "resources": {"cpu": 1, "memory": "1Gi"},
+    "execution": {"image": "x:1", "command": ["x"]},
+}
 BODIES: dict[str, dict[str, Any]] = {
     "changePassword": {"current_password": "x", "new_password": "x" * 12},
     "createOrganization": {"name": "New one", "slug": "new-one"},
@@ -190,7 +196,10 @@ BODIES: dict[str, dict[str, Any]] = {
     "acceptInvitation": {"token": "x"},
     "createNodePool": {"name": "New one", "provider": "MANUAL"},
     "createApiKey": {"name": "script", "scopes": ["org:read"]},
+    "submitJob": JOB,
+    "validateJob": JOB,
 }
+KEY = {"Idempotency-Key": "a-test-key"}
 
 
 async def test_large_bodies_are_refused(make_app: AppFactory) -> None:
@@ -216,8 +225,8 @@ async def test_every_endpoint_needs_a_login_unless_it_is_public(make_app: AppFac
                     for headers in WRONG:
                         address = re.sub(r"\{\w+\}", str(uuid4()), path)
                         body = BODIES.get(operation["operationId"])  # valid, or the answer could be about it
-                        response = await c.request(method, address, headers=headers, json=body)
+                        response = await c.request(method, address, headers=headers | KEY, json=body)
                         check_problem(response, 401, "NOT_AUTHENTICATED")
                         assert response.headers["WWW-Authenticate"] == "Bearer"
                         checked += 1
-    assert checked == 4 * 30
+    assert checked == 4 * 36

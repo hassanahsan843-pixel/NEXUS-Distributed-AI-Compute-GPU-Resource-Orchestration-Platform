@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
-from test_gateway import BODIES
+from test_gateway import BODIES, KEY
 from test_permissions import documented
 
 from nexus.identity.tokens import Claims, Tokens
@@ -39,6 +39,10 @@ async def endpoints(client: httpx.AsyncClient) -> list[tuple[str, str, dict[str,
 
 async def test_every_role_at_every_endpoint(person: Person, owner: asyncpg.Connection, team: UUID) -> None:
     matrix = documented()
+    await owner.execute(
+        "UPDATE nexus.nodes SET cpu_total_millis = 8000, cpu_allocatable_millis = 8000,"
+        " mem_total_bytes = 8e9, mem_allocatable_bytes = 8e9"
+    )
     checked = refused = 0
     for number, role in enumerate((*ROLES, "SUPER_ADMIN")):
         admin = role == "SUPER_ADMIN"
@@ -53,19 +57,22 @@ async def test_every_role_at_every_endpoint(person: Person, owner: asyncpg.Conne
             if permission in ("public", "self"):
                 continue
             body = BODIES.get(operation["operationId"])
-            if operation["operationId"] == "createInvitation":
+            if operation["operationId"] in ("createInvitation", "submitJob"):
                 body = {**(body or {}), "team_id": str(team)}
             address = re.sub(r"\{\w+\}", str(uuid4()), path).removeprefix("/api/v1")
-            response = await client.request(method, address, json=body)
+            response = await client.request(method, address, json=body, headers=KEY)
             allowed = admin or matrix[permission][number] != "-"
             assert (response.status_code == 403) == (not allowed), (role, method, path, response.text)
             assert response.status_code < 500
             if "{" not in path and allowed:
                 # The second role that creates something finds the name in use.
-                assert outcome(response) in ((200, None), (201, None), (409, "NAME_TAKEN")), (role, path)
+                assert outcome(response) in ((200, None), (201, None), (202, None), (409, "NAME_TAKEN")), (
+                    role,
+                    path,
+                )
             checked += 1
             refused += not allowed
-    assert (checked, refused) == (120, 33)
+    assert (checked, refused) == (150, 35)
     assert (
         await owner.fetchval("SELECT count(*) FROM nexus.audit_logs WHERE action = 'access.denied'")
         == refused
@@ -82,6 +89,7 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
         ("api_key_id", "api_keys"),
         ("pool_id", "node_pools"),
         ("node_id", "nodes"),
+        ("job_id", "jobs"),
     ):
         foreign[name] = str(await owner.fetchval(f"SELECT id FROM nexus.{table} WHERE org_id = $1", UUID(B)))
     foreign["gpu_id"] = str(
@@ -116,7 +124,7 @@ async def test_ids_of_another_organization_do_not_exist(person: Person, owner: a
             expected = (404, "NOT_FOUND") if permitted else (403, "NOT_PERMITTED")
             assert outcome(response) == expected, (method, path)
             checked += 1
-    assert checked == 11
+    assert checked == 13
     assert await rows() == before
     invite = await client.post(
         "/invitations", json=BODIES["createInvitation"] | {"team_id": foreign["team_id"]}

@@ -200,7 +200,13 @@ The leader holds a session advisory lock on its own direct connection. If that c
 
 ## 6. Queues and admission
 
-Admission happens in two steps. At submission, limits on *counts* are checked: queued jobs per queue, team and organization. At allocation, limits on *resources in use* are checked. A job larger than its quota could ever allow is refused at validation.
+**From a request to the queue.** The body is parsed (`job/parsing.py`), checked in itself (`job/rules.py`) and then against team, queue, data set and cluster. A request with a problem is refused with all its problems and stores nothing. Otherwise job, history, event, audit entry and the answer for the `Idempotency-Key` are saved in one transaction, and the answer is 202 with the state SUBMITTED. The worker process then takes the job through VALIDATING to QUEUED or FAILED. It repeats the checks, because the cluster can have changed; from generation 3 it also resolves the image, which takes too long for a request. An event that arrives twice changes nothing.
+
+Every change of state goes through `change_state` in `job/service.py`, which checks the transition and writes history and event. The database refuses a wrong transition as well. If the check fails with an unexpected error six times, its event becomes a dead letter and the job stays SUBMITTED until the event is delivered again.
+
+"Could run on an empty cluster" counts every node that is not removed, also lost ones, because they can come back. All GPUs of a job must be of one model. Until the ledger exists (G2-T05), every healthy GPU counts as free.
+
+Admission happens in two steps. The limits on counts and quotas follow with G2-T06. At submission, limits on *counts* are checked: queued jobs per queue, team and organization. At allocation, limits on *resources in use* are checked. A job larger than its quota could ever allow is refused at validation.
 
 | Limit reached | Response |
 |---|---|

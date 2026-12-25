@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Row, text
+from sqlalchemy.dialects.postgresql import JSONB
 
 from nexus.platform.uow import Transaction, unique_name
 from nexus.resource.certificates import Issued
@@ -151,6 +152,18 @@ _GPUS = text(
     " AND (CAST(:allocated AS boolean) IS NULL OR NOT :allocated)"
     " ORDER BY g.id LIMIT :limit"
 )
+
+# Nodes that an organization may use. Lost ones count for "later", because they can come back. The condition
+# on the organization is needed too: the worker sees all. Nothing holds a GPU before generation 2 brings the
+# ledger.
+_MACHINES = text(
+    "SELECT n.state = 'READY' AND NOT n.cordoned AS available, n.cpu_allocatable_millis AS cpu_millis,"
+    " n.cpu_allocatable_millis - n.cpu_allocated_millis AS cpu_free, n.mem_allocatable_bytes AS memory_bytes,"
+    " n.mem_allocatable_bytes - n.mem_allocated_bytes AS memory_free,"
+    " coalesce((SELECT jsonb_agg(jsonb_build_array(g.model, g.mem_total_bytes, g.health = 'HEALTHY'))"
+    " FROM nexus.gpus g WHERE g.node_id = n.id AND g.health <> 'MISSING'), '[]') AS gpus"
+    " FROM nexus.nodes n WHERE n.state <> 'REMOVED' AND (n.org_id IS NULL OR n.org_id = :org)"
+).columns(gpus=JSONB)
 
 Found = Row[Any] | None
 
@@ -339,3 +352,7 @@ async def gpus(
 ) -> Sequence[Row[Any]]:
     row = {"id": None, "nodes": None, "model": None, "health": None, "allocated": None} | by
     return (await tx.connection.execute(_GPUS, row | {"limit": limit, "after": after})).all()
+
+
+async def machines(tx: Transaction, org: UUID) -> Sequence[Row[Any]]:
+    return (await tx.connection.execute(_MACHINES, {"org": org})).all()
