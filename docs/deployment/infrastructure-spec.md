@@ -104,7 +104,7 @@ Driver, CUDA and PyTorch versions are recorded together as one tested set. The l
 
 Goal: stages 1 to 3 finish within 5 minutes, all within 20.
 
-Each stage is a task in `Taskfile.yml`, and `.github/workflows/ci.yml` only calls these tasks, so every stage also runs locally. Branch protection has to require one check, "CI passed". Tools for the frontend, Go, migrations and event schemas join with the first code that needs them. Comparison with the previous API version starts with `v0.1.0`; before that the contract may change freely.
+Each stage is a task in `Taskfile.yml`, and `.github/workflows/ci.yml` only calls these tasks, so every stage also runs locally. `main` is protected: changes need a pull request with a green "CI passed" check, also from administrators; approvals are not required while one person works on the project. Tools for the frontend, Go, migrations and event schemas join with the first code that needs them. Comparison with the previous API version starts with `v0.1.0`; before that the contract may change freely.
 
 ### Later
 
