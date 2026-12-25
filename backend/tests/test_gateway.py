@@ -3,6 +3,7 @@ import json
 import logging
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from conftest import AppFactory, connect
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from nexus.gateway.api import PREFIX, PUBLIC
 from nexus.gateway.tracing import trace_id_from
 from nexus.platform.errors import FieldError, NexusError
 
@@ -122,11 +124,64 @@ def test_invalid_trace_header_gives_a_new_id(header: str | None) -> None:
     assert TRACE != first != second
 
 
+def shape(schema: Any, document: dict[str, Any]) -> Any:
+    """What a client sees of a schema: fields, which are required, formats, limits and allowed values."""
+    if "$ref" in schema:
+        name = schema["$ref"].rsplit("/", 1)[1]
+        return shape(document["components"]["schemas"][name], document)
+    options = [s for s in schema.get("anyOf", []) if s != {"type": "null"}]
+    if options:
+        return shape(options[0], document)
+    kind = schema.get("type")
+    if isinstance(kind, list):  # ["string", "null"]
+        kind = kind[0]
+    if kind == "object":
+        fields = {name: shape(s, document) for name, s in schema.get("properties", {}).items()}
+        return (fields, set(schema.get("required", [])), schema.get("additionalProperties", True))
+    if kind == "array":
+        return [shape(schema["items"], document)]
+    enum = schema.get("enum") or ([schema["const"]] if "const" in schema else [])
+    limits = {k: schema.get(k) for k in ("minLength", "maxLength", "minimum", "maximum")}
+    if kind != "string":
+        return (kind, limits)
+    return (kind, schema.get("format"), set(enum), limits)
+
+
+def bodies(operation: dict[str, Any], document: dict[str, Any]) -> dict[str, Any]:
+    found = {"request": operation.get("requestBody", {})} | operation["responses"]
+    schemas = {k: v.get("content", {}).get("application/json", {}).get("schema") for k, v in found.items()}
+    return {k: shape(v, document) for k, v in schemas.items() if v and (k == "request" or k[0] == "2")}
+
+
 def test_generated_api_agrees_with_the_contract(make_app: AppFactory) -> None:
-    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["paths"]
-    for path, methods in make_app().openapi()["paths"].items():
+    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    document = make_app().openapi()
+    assert len(document["paths"]) > 2
+    for path, methods in document["paths"].items():
         for method, operation in methods.items():
-            agreed = contract[path][method]
-            assert operation["operationId"] == agreed["operationId"]
-            assert operation["tags"] == agreed["tags"]
-            assert operation["responses"].keys() == agreed["responses"].keys()
+            agreed = contract["paths"][path.removeprefix(PREFIX)][method]
+            for part in ("operationId", "tags", "summary"):
+                assert operation[part] == agreed[part], path
+            assert operation["responses"].keys() == agreed["responses"].keys(), path
+            assert bodies(operation, document) == bodies(agreed, contract), path
+            if path.startswith(PREFIX):  # the health endpoints lie outside and are always open
+                public = agreed["x-permission"] == "public"
+                assert (operation["operationId"] in PUBLIC) == public, path
+
+
+async def test_every_endpoint_needs_a_login_unless_it_is_public(make_app: AppFactory) -> None:
+    app = make_app()
+    checked = 0
+    async with connect(app) as c:
+        for path, methods in app.openapi()["paths"].items():
+            for method, operation in methods.items():
+                if path.startswith(PREFIX) and operation["operationId"] not in PUBLIC:
+                    for headers in ({}, {"Authorization": "Bearer x.y.z"}, {"Authorization": "Basic YTpi"}):
+                        address = path.replace("{session_id}", str(uuid4()))
+                        # A valid body, or the answer could be about the body.
+                        body = {"current_password": "x", "new_password": "x" * 12}
+                        response = await c.request(method, address, headers=headers, json=body)
+                        check_problem(response, 401, "NOT_AUTHENTICATED")
+                        assert response.headers["WWW-Authenticate"] == "Bearer"
+                        checked += 1
+    assert checked == 15

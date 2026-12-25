@@ -1,5 +1,6 @@
 """Settings from NEXUS_* environment variables. A process that is configured wrongly does not start."""
 
+import re
 import sys
 from typing import Literal
 from urllib.parse import unquote, urlsplit
@@ -14,6 +15,13 @@ DATABASE: dict[str, str] = {
     "scheduler": "database_direct_url",
     "worker": "database_direct_url",
     "migrate": "database_owner_url",
+}
+# What a process cannot work without. The api uses the system role only in the identity module.
+REQUIRED: dict[str, tuple[str, ...]] = {
+    "api": ("database_url", "database_direct_url", "redis_url", "jwt_private_key"),
+    "scheduler": ("database_direct_url",),
+    "worker": ("database_direct_url",),
+    "migrate": ("database_owner_url",),
 }
 WEAK_PASSWORDS = {"", "nexus", "postgres", "password", "changeme", "change-me", "secret", "admin"}
 
@@ -32,6 +40,9 @@ class Settings(BaseSettings):
     database_owner_url: SecretStr | None = None
     database_api_password: SecretStr | None = None  # migrate gives these to the two roles
     database_system_password: SecretStr | None = None
+    redis_url: SecretStr | None = None
+    jwt_private_key: SecretStr | None = None  # Ed25519: 32 random bytes as hex digits
+    jwt_previous_key: SecretStr | None = None  # still accepted while the key is being changed
     database_pool_size: int = Field(default=5, ge=4, le=20)  # the worker holds up to 4 at once
     readiness_timeout_seconds: float = Field(default=2, gt=0, le=10)
     loop_stale_seconds: float = Field(default=60, ge=1, le=600)
@@ -48,11 +59,26 @@ class Settings(BaseSettings):
         return 5_000 if self.service == "api" else 15_000
 
     @model_validator(mode="after")
-    def _check_database(self) -> "Settings":
-        field = DATABASE[self.service]
-        name, secret = f"NEXUS_{field.upper()}", getattr(self, field)
-        if secret is None:
-            raise ValueError(f"{name} is required for the {self.service} process")
+    def _check(self) -> "Settings":
+        for field in REQUIRED[self.service]:
+            if getattr(self, field) is None:
+                raise ValueError(f"NEXUS_{field.upper()} is required for the {self.service} process")
+        for field in REQUIRED[self.service]:
+            if field.startswith("database_"):
+                self._check_database(f"NEXUS_{field.upper()}", getattr(self, field))
+        if self.redis_url and not re.match(r"rediss?://[^/]", self.redis_url.get_secret_value()):
+            raise ValueError("NEXUS_REDIS_URL must look like redis://:password@host:6379/0")
+        for field in ("jwt_private_key", "jwt_previous_key"):
+            key: SecretStr | None = getattr(self, field)
+            if key is not None and not re.fullmatch("[0-9a-f]{64}", key.get_secret_value()):
+                raise ValueError(f"NEXUS_{field.upper()} must be 64 hex digits (openssl rand -hex 32)")
+        for field in ("database_api_password", "database_system_password"):
+            password: SecretStr | None = getattr(self, field)
+            if password is not None and password.get_secret_value().lower() in WEAK_PASSWORDS:
+                raise ValueError(f"NEXUS_{field.upper()} is empty or a default password")
+        return self
+
+    def _check_database(self, name: str, secret: SecretStr) -> None:
         try:
             url = urlsplit(secret.get_secret_value())
             usable = url.scheme == "postgresql+asyncpg" and bool(url.hostname) and bool(url.path.strip("/"))
@@ -63,11 +89,6 @@ class Settings(BaseSettings):
             raise ValueError(f"{name} must look like postgresql+asyncpg://user:password@host:5432/database")
         if self.environment != "local" and unquote(url.password or "").lower() in WEAK_PASSWORDS:
             raise ValueError(f"{name} has no password or a default one; only 'local' allows that")
-        for field in ("database_api_password", "database_system_password"):
-            password: SecretStr | None = getattr(self, field)
-            if password is not None and password.get_secret_value().lower() in WEAK_PASSWORDS:
-                raise ValueError(f"NEXUS_{field.upper()} is empty or a default password")
-        return self
 
 
 def load_settings(service: Service) -> Settings:

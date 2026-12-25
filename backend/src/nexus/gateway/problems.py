@@ -8,10 +8,10 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
-from nexus.platform.errors import FieldError, NexusError
+from nexus.platform.errors import FieldError, NexusError, NotFound
+from nexus.platform.http import FieldProblem, Problem
 from nexus.platform.logging import current
 
 log = logging.getLogger(__name__)
@@ -23,22 +23,6 @@ _HTTP_CODES = {
     405: "METHOD_NOT_ALLOWED",
     429: "RATE_LIMITED",
 }
-
-
-class FieldProblem(BaseModel):
-    field: str
-    code: str
-    message: str
-
-
-class Problem(BaseModel):
-    type: str
-    title: str
-    status: int
-    code: str
-    detail: str | None = None
-    trace_id: str
-    errors: list[FieldProblem] | None = None
 
 
 def problem(
@@ -62,7 +46,9 @@ def internal_problem() -> JSONResponse:
 
 async def _nexus(_: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, NexusError)  # noqa: S101
-    return problem(error.status, error.code, error.title, error.detail, error.errors)
+    response = problem(error.status, error.code, error.title, error.detail, error.errors)
+    response.headers.update(error.headers)
+    return response
 
 
 async def _http(_: Request, error: Exception) -> JSONResponse:
@@ -80,11 +66,16 @@ async def _validation(_: Request, error: Exception) -> JSONResponse:
     found: Sequence[Any] = error.errors()
     if any(e["type"] == "json_invalid" for e in found):
         return problem(400, "MALFORMED_REQUEST", "The body is not valid JSON")
+    places = {e["loc"][0] for e in found}
+    if "path" in places:  # no object has an ID of this form
+        return problem(404, NotFound.code, NotFound.title)
     # The rejected value is not repeated: it can be a password.
     fields = [
         FieldError(".".join(str(p) for p in e["loc"][1:]) or str(e["loc"][0]), "VALIDATION_FAILED", e["msg"])
         for e in found
     ]
+    if "query" in places:
+        return problem(400, "MALFORMED_REQUEST", "The query is not valid", errors=fields)
     return problem(422, "VALIDATION_FAILED", "Some values are not valid", errors=fields)
 
 

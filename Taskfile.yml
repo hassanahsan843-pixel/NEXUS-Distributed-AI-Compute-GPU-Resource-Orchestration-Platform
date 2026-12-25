@@ -48,6 +48,10 @@ tasks:
     prompt: "This deletes the local NEXUS database and all other nexus_ volumes for good. Continue?"
     cmds: ["{{.COMPOSE}} --profile observe down --volumes"]
   seed: { desc: Load the example data again, cmds: ["{{.PY}} scripts/local.py seed"] }
+  password:
+    desc: "New temporary password for an account (EMAIL=engineer@aurora.example)"
+    requires: { vars: [EMAIL] }
+    cmds: ["{{.COMPOSE}} exec -T api python -m nexus.main_admin {{.EMAIL}} --reset"]
   ps: { desc: Show the state of the services, deps: [env], cmds: ["{{.COMPOSE}} --profile observe ps"] }
   logs: { desc: Follow the logs, deps: [env], cmds: ["{{.COMPOSE}} --profile observe logs --follow --tail 50"] }
 
@@ -84,17 +88,27 @@ tasks:
         [pathlib.Path("../contracts/events", n).write_text(json.dumps(s, indent=2) + chr(10)) for n, s in schemas().items()]'
   schema: { desc: "Stage 3: guarantees of the database schema, with contention", cmds: [bash docs/database/verify.sh] }
   test:database:
-    desc: "Stage 3: migrations up and down, roles, isolation of the tenants, in a temporary PostgreSQL"
-    vars: { DB: nexus-test-database, POSTGRES: { sh: "grep -om1 'postgres:18.*' docker-compose.yml" } }
+    desc: "Stage 3: migrations up and down, roles, isolation of the tenants, events and login, with PostgreSQL and Redis"
+    deps:   # two servers, so that both parts can run at once
+      - { task: database-part, vars: { PART: login, FILES: tests/database/test_login.py } }
+      - { task: database-part, vars: { PART: ledger, FILES: "tests/database --ignore=tests/database/test_login.py" } }
+  database-part:
+    internal: true
+    vars:
+      DB: "nexus-test-{{.PART}}"
+      POSTGRES: { sh: "grep -om1 'postgres:18.*' docker-compose.yml" }
+      REDIS: { sh: "grep -om1 'redis:8.*' docker-compose.yml" }
     cmds:
-      - docker rm --force --volumes {{.DB}} > /dev/null 2>&1 || true
-      - defer: docker rm --force --volumes {{.DB}} > /dev/null
+      - docker rm --force --volumes {{.DB}} {{.DB}}-redis > /dev/null 2>&1 || true
+      - defer: docker rm --force --volumes {{.DB}} {{.DB}}-redis > /dev/null
       - >-
         docker run --quiet --detach --name {{.DB}} --memory 1g --tmpfs /var/lib/postgresql -e POSTGRES_USER=nexus_owner
         -e POSTGRES_PASSWORD=test-only -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 {{.POSTGRES}} postgres -c fsync=off > /dev/null
+      - docker run --quiet --detach --name {{.DB}}-redis --memory 128m --network container:{{.DB}} {{.REDIS}} redis-server --save "" > /dev/null
       - >-
         {{.DEV_OPTIONS}} --network container:{{.DB}} -e TEST_DATABASE_URL=postgresql://nexus_owner:test-only@127.0.0.1:5432/postgres
-        {{.DEV_RUN}} pytest tests/database
+        -e TEST_REDIS_URL=redis://127.0.0.1:6379/0
+        {{.DEV_RUN}} pytest {{.FILES}}
   test:integration:
     desc: "Stage 4: the running platform (PROFILE=core|events|storage|observe)"
     deps: [build]

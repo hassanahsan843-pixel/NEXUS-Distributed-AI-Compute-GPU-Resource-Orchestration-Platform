@@ -95,6 +95,12 @@ paths:
       x-permission: public
       x-generation: 1
       security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
       responses:
         '200':
           description: Success
@@ -102,8 +108,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /auth/logout:
@@ -172,6 +182,35 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /me/password:
+    post:
+      tags:
+      - Auth
+      operationId: changePassword
+      summary: Change the own password and end all other sessions
+      x-permission: self
+      x-generation: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChange'
+      responses:
+        '204':
+          description: Done, no content
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /me/sessions:
@@ -4762,12 +4801,15 @@ components:
         email:
           type: string
           format: email
+          maxLength: 254
         password:
           type: string
           minLength: 12
           maxLength: 128
         display_name:
           type: string
+          minLength: 1
+          maxLength: 80
       required:
       - email
       - password
@@ -4779,11 +4821,39 @@ components:
         email:
           type: string
           format: email
+          maxLength: 254
         password:
           type: string
+          maxLength: 128
+        org_id:
+          type: string
+          format: uuid
+          description: Organization to work in. Default is the oldest membership
       required:
       - email
       - password
+      additionalProperties: false
+    RefreshRequest:
+      type: object
+      properties:
+        org_id:
+          type: string
+          format: uuid
+          description: Changes to another organization. Default is the one used before
+      additionalProperties: false
+    PasswordChange:
+      type: object
+      properties:
+        current_password:
+          type: string
+          maxLength: 128
+        new_password:
+          type: string
+          minLength: 12
+          maxLength: 128
+      required:
+      - current_password
+      - new_password
       additionalProperties: false
     TokenResponse:
       type: object
@@ -4835,7 +4905,17 @@ components:
       properties:
         user:
           $ref: '#/components/schemas/User'
+        org_id:
+          type: string
+          format: uuid
+          description: Organization of the access token
+        organizations:
+          type: array
+          description: All active organizations of the user
+          items:
+            $ref: '#/components/schemas/OrganizationName'
         memberships:
+          description: Roles in the current organization
           type: array
           items:
             $ref: '#/components/schemas/Membership'
@@ -4845,8 +4925,23 @@ components:
             type: string
       required:
       - user
+      - organizations
       - memberships
       - permissions
+    OrganizationName:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+      required:
+      - id
+      - name
+      - slug
     Session:
       type: object
       properties:
@@ -6888,7 +6983,8 @@ components:
           - unavailable
         checks:
           type: object
-          additionalProperties: true
+          additionalProperties:
+            type: boolean
       required:
       - status
       - checks

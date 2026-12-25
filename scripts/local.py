@@ -16,6 +16,7 @@ SECRETS = {
     "NEXUS_DATABASE_API_PASSWORD": 24,
     "NEXUS_DATABASE_SYSTEM_PASSWORD": 24,
     "NEXUS_REDIS_PASSWORD": 24,
+    "NEXUS_JWT_PRIVATE_KEY": 32,
     "NEXUS_S3_ACCESS_KEY": 10,
     "NEXUS_S3_SECRET_KEY": 24,
     "NEXUS_GRAFANA_PASSWORD": 12,
@@ -182,6 +183,10 @@ def seed() -> int:
     ]
     code, out = run(*psql, "-f", "-", stdin=(ROOT / "infrastructure/seed/local.sql").read_text(encoding="utf-8"))
     print(out or "seed data: loaded", file=sys.stderr if code else sys.stdout)
+    if code == 0:  # prints a temporary password, but only the first time
+        command = ("python", "-m", "nexus.main_admin", "admin@nexus.example")
+        code, out = run("docker", "compose", "exec", "-T", "api", *command)
+        print(out, file=sys.stderr if code else sys.stdout)
     return int(code != 0)
 
 

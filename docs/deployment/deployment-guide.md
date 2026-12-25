@@ -33,17 +33,18 @@ task doctor
 task up
 ```
 
-`doctor` checks tools, free memory, swap, load, free ports and the GPU. `up` runs it first and does not start if something would fail. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. The example people cannot log in yet (G1-T06). Then open http://localhost:41000. The administrator's email and first password are printed once and must be changed at first login.
+`doctor` checks tools, free memory, swap, load, free ports and the GPU. `up` runs it first and does not start if something would fail. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. The administrator's email and temporary password are printed once; the password must be changed at the first login. The console at http://localhost:41000 follows in G1-T14; until then use the API at http://localhost:41001.
 
 | Command | Effect |
 |---|---|
 | `task up PROFILE=observe` | Adds events, storage and monitoring |
+| `task password EMAIL=engineer@aurora.example` | New temporary password for an account, for example one of the example people |
 | `task ps`, `task logs` | State and logs of the services |
 | `task sim NODES=20` (G1-T11) | Starts simulated agents with the reference profile |
 | `task test` | Unit tests |
 | `task events` | Writes the JSON Schemas of the events after a change |
 | `task check` | Everything a change must pass before a commit |
-| `task test:database` | Migrations up and down, roles and tenant isolation, in a temporary PostgreSQL |
+| `task test:database` | Migrations up and down, roles, tenant isolation, events and login, in a temporary PostgreSQL and Redis |
 | `task test:integration PROFILE=events` | Tests the running platform as a separate project |
 | `task down` | Stops everything, keeps data |
 | `task reset` | Deletes NEXUS's own volumes after confirmation |
@@ -89,16 +90,20 @@ task gpu:train
 
 | Variable | Meaning | Secret |
 |---|---|---|
-| `NEXUS_DATABASE_URL`, `NEXUS_DATABASE_DIRECT_URL` | API role; direct system role for scheduler and worker | Yes |
+| `NEXUS_DATABASE_URL`, `NEXUS_DATABASE_DIRECT_URL` | API role; direct system role for scheduler and worker, and for the login in the api | Yes |
 | `NEXUS_DATABASE_OWNER_URL` | Owner of the tables; only for the migration, never for a running process | Yes |
 | `NEXUS_DATABASE_API_PASSWORD`, `NEXUS_DATABASE_SYSTEM_PASSWORD` | The migration gives them to the roles `nexus_api` and `nexus_system` | Yes |
 | `NEXUS_REDIS_URL` | Redis | Yes |
 | `NEXUS_KAFKA_BROKERS` | Empty: events stay within the process | No |
 | `NEXUS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | Object storage | Keys |
-| `NEXUS_JWT_PRIVATE_KEY_FILE` | Signing key | Yes |
+| `NEXUS_JWT_PRIVATE_KEY` | Signs access tokens (Ed25519): 64 hex digits, for example from `openssl rand -hex 32` | Yes |
+| `NEXUS_JWT_PREVIOUS_KEY` | Only while the key is changed: the old one, for at least 10 minutes | Yes |
+| `FORWARDED_ALLOW_IPS` | Address of the reverse proxy. Without it, limits per address see only the proxy | No |
 | `NEXUS_MASTER_KEY_FILE` | Wraps the keys of stored secrets | Yes |
 | `NEXUS_AGENT_CA_FILE`, `_KEY_FILE` | Issues agent certificates | Key |
 | `NEXUS_PUBLIC_URL` | Address of the console | No |
+
+**First administrator** of a new installation: run `python -m nexus.main_admin <email>` once in an api container. It creates a Super Admin and prints a temporary password. With `--reset` it replaces a forgotten password of any account and ends its sessions.
 
 The process stops at start with a clear message if a required value is missing or a default secret is used outside `local`. In Kubernetes these are Secrets, or an external secret store.
 

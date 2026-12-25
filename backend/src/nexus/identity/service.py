@@ -1,0 +1,244 @@
+"""Use cases of accounts and sessions. The only part of this module that others may import."""
+
+import asyncio
+import secrets
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from functools import cached_property
+from typing import Any
+from uuid import UUID
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from sqlalchemy import Row
+
+from nexus.identity import repository
+from nexus.identity.domain import (
+    ACCESS_SECONDS,
+    InvalidCredentials,
+    RefreshToken,
+    lock_seconds,
+    password_problem,
+)
+from nexus.identity.tokens import Claims, Tokens
+from nexus.platform.errors import NotAuthenticated, NotFound, ValidationFailed
+from nexus.platform.http import Client, Page, Principal
+from nexus.platform.ratelimit import Limit, RateLimiter
+from nexus.platform.uow import Actor, Transaction, UnitOfWork
+
+ACCOUNT = Limit("login-account", 10, alone=3)
+SYSTEM = Actor("SYSTEM", "identity")
+
+
+class Passwords:
+    """Argon2id. Each calculation takes 64 MiB, so only two run at once, outside the event loop."""
+
+    def __init__(self) -> None:
+        self._hasher, self._slots = PasswordHasher(), asyncio.Semaphore(2)
+
+    @cached_property
+    def _nobody(self) -> str:
+        return self._hasher.hash(secrets.token_hex())
+
+    def _verify(self, stored: str | None, password: str) -> bool:
+        try:
+            return self._hasher.verify(stored or self._nobody, password) and stored is not None
+        except (VerificationError, InvalidHashError):
+            return False
+
+    async def hash(self, password: str) -> str:
+        async with self._slots:
+            return await asyncio.to_thread(self._hasher.hash, password)
+
+    async def verify(self, stored: str | None, password: str) -> bool:
+        """Takes the same time for an account that does not exist, so the time tells nothing."""
+        async with self._slots:
+            return await asyncio.to_thread(self._verify, stored, password)
+
+    def outdated(self, stored: str) -> bool:
+        return self._hasher.check_needs_rehash(stored)
+
+
+@dataclass(frozen=True, slots=True)
+class Grant:
+    access_token: str
+    refresh_token: RefreshToken
+    session_seconds: int
+    expires_in: int = ACCESS_SECONDS
+
+
+@dataclass(frozen=True, slots=True)
+class Profile:
+    user: Row[Any]
+    organizations: Sequence[Row[Any]]
+    memberships: Sequence[Row[Any]]
+    permissions: Sequence[str]
+
+
+class Identity:
+    def __init__(self, api: UnitOfWork, system: UnitOfWork, tokens: Tokens, limiter: RateLimiter) -> None:
+        self._api, self._system, self._tokens, self._limiter = api, system, tokens, limiter
+        self._passwords = Passwords()
+
+    # ---- without a token
+    async def register(self, email: str, password: str, name: str, client: Client) -> Row[Any]:
+        if problem := password_problem(password, email):
+            raise ValidationFailed("password", problem)
+        hashed = await self._passwords.hash(password)
+        async with self._system(replace(SYSTEM, source_ip=client.address)) as tx:
+            user = await repository.add(tx, email, name, hashed)
+            if user is None:
+                raise ValidationFailed("email", "This address has an account already", "EMAIL_TAKEN")
+            tx.actor = _as_user(tx, user.id)
+            tx.audit("auth.register", "user", user.id)
+        return user
+
+    async def login(self, email: str, password: str, org_id: UUID | None, client: Client) -> Grant:
+        await self._limiter.check(ACCOUNT, email)
+        async with self._system(SYSTEM) as tx:
+            user = await repository.by_email(tx, email)
+        # No transaction is open during the slow part.
+        correct = await self._passwords.verify(user.password_hash if user else None, password)
+        if user is None:
+            raise InvalidCredentials
+        fresh = None
+        if correct and self._passwords.outdated(user.password_hash):
+            fresh = await self._passwords.hash(password)
+        actor = Actor("USER", str(user.id), user_id=user.id, source_ip=client.address)
+        async with self._system(actor) as tx:
+            now = await repository.lock(tx, user.id)
+            refused = (
+                "locked"
+                if now.locked
+                else "disabled"
+                if now.status == "DISABLED"
+                else "wrong password"
+                if not correct or now.password_hash != user.password_hash
+                else None
+            )
+            if refused is None:
+                await repository.login_succeeded(tx, user.id, fresh)
+                org = await _choose(tx, user.id, org_id, None)
+                token = RefreshToken.new()
+                session = await repository.open_session(tx, user.id, org, token, client.user_agent)
+                tx.audit("auth.login", "session", session.id)
+                return self._grant(user.id, session, org, token)
+            if refused == "wrong password":
+                failures = now.failed_logins + 1
+                await repository.login_failed(tx, user.id, failures, lock_seconds(failures))
+            tx.audit("auth.login", "user", user.id, outcome="DENIED", detail={"reason": refused})
+        raise InvalidCredentials  # after the commit, which keeps the count
+
+    async def refresh(self, value: str | None, org_id: UUID | None, client: Client) -> Grant:
+        token = RefreshToken.parse(value or "")
+        if token is None:
+            raise NotAuthenticated
+        async with self._system(replace(SYSTEM, source_ip=client.address)) as tx:
+            session = await repository.by_family(tx, token)
+            if session is not None and session.active and session.status != "DISABLED":
+                tx.actor = _as_user(tx, session.user_id)
+                if secrets.compare_digest(session.refresh_hash, token.hash):
+                    org = await _choose(tx, session.user_id, org_id, session.org_id)
+                    renewed = RefreshToken.new(token.family)
+                    row = await repository.rotate(tx, session.id, org, renewed)
+                    return self._grant(session.user_id, row, org, renewed)
+                await repository.revoke(tx, session.user_id, session.id)
+                tx.audit("auth.refresh_reused", "session", session.id, outcome="DENIED")
+        raise NotAuthenticated("The session has ended")  # after the commit, which keeps the revocation
+
+    def _grant(self, user: UUID, session: Row[Any], org: UUID | None, token: RefreshToken) -> Grant:
+        return Grant(self._tokens.issue(Claims(user, session.id, org)), token, session.seconds)
+
+    # ---- with a token
+    async def authenticate(self, token: str) -> Principal:
+        claims = self._tokens.read(token)
+        actor = Actor("USER", str(claims.user_id), claims.org_id, claims.user_id)
+        async with self._api(actor) as tx:
+            found = await repository.caller(tx, claims.user_id, claims.session_id, claims.org_id)
+        if found is None or found.status == "DISABLED":
+            raise NotAuthenticated("The session has ended")
+        if claims.org_id and not found.member:
+            raise NotAuthenticated("You are no longer a member of this organization")
+        return Principal(
+            claims.user_id, claims.session_id, claims.org_id, found.is_super_admin, found.status == "PENDING"
+        )
+
+    async def profile(self, caller: Principal) -> Profile:
+        async with self._system(_actor(caller)) as tx:
+            return Profile(
+                await repository.by_id(tx, caller.user_id),
+                await repository.organizations(tx, caller.user_id),
+                await repository.memberships(tx, caller.user_id, caller.org_id),
+                await repository.permissions(tx, caller.user_id, caller.org_id, caller.is_super_admin),
+            )
+
+    async def sessions(self, caller: Principal, page: Page) -> tuple[Sequence[Row[Any]], UUID | None]:
+        async with self._system(_actor(caller)) as tx:
+            rows = await repository.sessions(tx, caller.user_id, page.limit + 1, page.after)
+        return rows[: page.limit], rows[page.limit - 1].id if len(rows) > page.limit else None
+
+    async def end_session(self, caller: Principal, session: UUID, client: Client) -> None:
+        async with self._system(_actor(caller, client)) as tx:
+            if not await repository.revoke(tx, caller.user_id, session):
+                raise NotFound
+            tx.audit("auth.logout", "session", session)
+
+    async def change_password(self, caller: Principal, current: str, new: str, client: Client) -> None:
+        async with self._system(_actor(caller)) as tx:
+            user = await repository.by_id(tx, caller.user_id)
+        await self._limiter.check(ACCOUNT, user.email.lower())
+        if not await self._passwords.verify(user.password_hash, current):
+            async with self._system(_actor(caller, client)) as tx:
+                tx.audit("auth.password", "user", user.id, outcome="DENIED")
+            raise ValidationFailed("current_password", "This is not your current password")
+        problem = "Choose a different password" if new == current else password_problem(new, user.email)
+        if problem:
+            raise ValidationFailed("new_password", problem)
+        hashed = await self._passwords.hash(new)
+        async with self._system(_actor(caller, client)) as tx:
+            if (await repository.lock(tx, user.id)).password_hash != user.password_hash:
+                raise ValidationFailed("current_password", "The password was changed at the same time")
+            await repository.set_password(tx, user.id, hashed, "ACTIVE")
+            await repository.revoke_all(tx, user.id, keep=caller.session_id)
+            tx.audit("auth.password", "user", user.id)
+
+
+async def temporary_password(system: UnitOfWork, email: str, *, reset: bool = False) -> str | None:
+    """For the command line. Creates a Super Admin if nobody has this address.
+
+    Returns None if the account has a password already. A new one must be changed at the first login.
+    """
+    password = secrets.token_urlsafe(15)
+    hashed = await Passwords().hash(password)
+    async with system(Actor("SYSTEM", "command line")) as tx:
+        user = await repository.by_email(tx, email)
+        if user is None:
+            user = await repository.add(tx, email, "Administrator", hashed, status="PENDING", admin=True)
+            if user is None:
+                raise RuntimeError("this account was created at the same time")
+        elif (await repository.lock(tx, user.id)).password_hash is not None and not reset:
+            return None
+        else:
+            await repository.set_password(tx, user.id, hashed, "PENDING")
+            await repository.revoke_all(tx, user.id)
+        tx.audit("auth.temporary_password", "user", user.id)
+    return password
+
+
+def _actor(caller: Principal, client: Client | None = None) -> Actor:
+    address = client.address if client else None
+    return Actor("USER", str(caller.user_id), caller.org_id, caller.user_id, address)
+
+
+def _as_user(tx: Transaction, user: UUID) -> Actor:
+    return replace(tx.actor, type="USER", id=str(user), user_id=user)
+
+
+async def _choose(tx: Transaction, user: UUID, wanted: UUID | None, last: UUID | None) -> UUID | None:
+    """The wanted organization, else that of the session, else the first. Audit entries belong to it."""
+    own = [row.id for row in await repository.organizations(tx, user)]
+    if wanted and wanted not in own:
+        raise ValidationFailed("org_id", "You are not a member of this organization")
+    org = wanted or (last if last in own else next(iter(own), None))
+    tx.actor = replace(tx.actor, org_id=org)
+    return org

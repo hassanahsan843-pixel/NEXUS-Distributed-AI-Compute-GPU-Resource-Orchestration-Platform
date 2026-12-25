@@ -5,9 +5,12 @@ description = "NEXUS control plane: api, scheduler and worker processes"
 requires-python = "==3.13.*"
 dependencies = [
   "alembic",
+  "argon2-cffi",
   "asyncpg",
   "fastapi",
   "pydantic-settings",
+  "pyjwt[crypto]",
+  "redis",
   "sqlalchemy[asyncio]",
   "uvicorn",
 ]
@@ -50,4 +53,4 @@ root_package = "nexus"
 [[tool.importlinter.contracts]]
 name = "Processes, then gateway, then platform"
 type = "layers"
-layers = ["nexus.main_api | nexus.main_scheduler | nexus.main_worker | nexus.main_migrate", "nexus.gateway", "nexus.platform"]
+layers = ["nexus.main_api | nexus.main_scheduler | nexus.main_worker | nexus.main_migrate | nexus.main_admin", "nexus.gateway", "nexus.identity", "nexus.platform"]

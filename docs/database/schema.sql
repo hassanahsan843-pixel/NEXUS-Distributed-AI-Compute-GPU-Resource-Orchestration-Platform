@@ -122,7 +122,8 @@ CREATE TABLE sessions (
   id uuid PRIMARY KEY DEFAULT uuidv7(),
   user_id uuid NOT NULL REFERENCES users,
   refresh_hash bytea NOT NULL UNIQUE,
-  previous_refresh_hash bytea,              -- its reuse revokes the session
+  family_hash bytea NOT NULL UNIQUE,        -- same family, other refresh_hash: an old token was used again
+  org_id uuid REFERENCES organizations,     -- the chosen organization
   user_agent text,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
@@ -978,6 +979,8 @@ GRANT INSERT, UPDATE ON teams, invitations, api_keys, secrets, queues, quotas, b
 GRANT INSERT, UPDATE, DELETE ON memberships TO nexus_api;
 GRANT DELETE ON secrets, capacity_reservations TO nexus_api;
 GRANT UPDATE (revoked_at) ON sessions TO nexus_api;
+REVOKE SELECT ON sessions FROM nexus_api;
+GRANT SELECT (id, user_id, org_id, user_agent, created_at, expires_at, revoked_at) ON sessions TO nexus_api;
 
 REVOKE EXECUTE ON FUNCTION ensure_month_partition FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ensure_month_partition TO nexus_system;

@@ -62,6 +62,9 @@ services:
     environment:
       NEXUS_ENVIRONMENT: local
       NEXUS_DATABASE_URL: postgresql+asyncpg://nexus_api:${NEXUS_DATABASE_API_PASSWORD:?}@postgres:5432/nexus
+      NEXUS_DATABASE_DIRECT_URL: &system postgresql+asyncpg://nexus_system:${NEXUS_DATABASE_SYSTEM_PASSWORD:?}@postgres:5432/nexus
+      NEXUS_REDIS_URL: redis://:${NEXUS_REDIS_PASSWORD:?}@redis:6379/0
+      NEXUS_JWT_PRIVATE_KEY: ${NEXUS_JWT_PRIVATE_KEY:?run "task env"}
     ports: ["127.0.0.1:${NEXUS_API_PORT:-41001}:8000"]
     mem_limit: 512m
 
@@ -70,7 +73,7 @@ services:
     command: [python, -m, nexus.main_scheduler]
     environment:
       NEXUS_ENVIRONMENT: local
-      NEXUS_DATABASE_DIRECT_URL: &system postgresql+asyncpg://nexus_system:${NEXUS_DATABASE_SYSTEM_PASSWORD:?}@postgres:5432/nexus
+      NEXUS_DATABASE_DIRECT_URL: *system
     mem_limit: 410m
 
   worker:

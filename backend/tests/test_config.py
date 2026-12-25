@@ -18,6 +18,7 @@ def test_each_process_needs_its_own_database_role(
 ) -> None:
     for other in {"NEXUS_DATABASE_URL", "NEXUS_DATABASE_DIRECT_URL", "NEXUS_DATABASE_OWNER_URL"} - {variable}:
         monkeypatch.setenv(other, URL)
+    monkeypatch.delenv(variable, raising=False)
     with pytest.raises(SystemExit) as stop:
         load_settings(service)
     assert stop.value.code == 2
@@ -86,3 +87,30 @@ def test_out_of_range_value_names_the_variable(
 def test_secrets_are_not_printed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NEXUS_DATABASE_URL", URL)
     assert "long-enough" not in repr(load_settings("api"))
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("NEXUS_REDIS_URL", None),
+        ("NEXUS_REDIS_URL", "http://hunter22@redis"),
+        ("NEXUS_JWT_PRIVATE_KEY", None),
+        ("NEXUS_JWT_PRIVATE_KEY", "hunter22"),
+        ("NEXUS_JWT_PREVIOUS_KEY", "hunter22"),
+        ("NEXUS_DATABASE_DIRECT_URL", None),
+    ],
+)
+def test_the_api_needs_redis_a_signing_key_and_the_system_role(
+    name: str, value: str | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("NEXUS_DATABASE_URL", URL)
+    load_settings("api")
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit):
+        load_settings("api")
+    error = capsys.readouterr().err
+    assert name in error
+    assert "hunter22" not in error

@@ -16,7 +16,7 @@ nexus/
 │   │   ├── execution/  training/  checkpoint/  recovery/
 │   │   ├── autoscaler/  intelligence/  monitoring/  billing/
 │   │   ├── platform/       database, migrations (Alembic, in SQL), outbox, events, storage, config, telemetry
-│   │   └── main_api.py  main_scheduler.py  main_worker.py  main_migrate.py
+│   │   └── main_api.py  main_scheduler.py  main_worker.py  main_migrate.py  main_admin.py
 │   └── tests/              unit tests; tests/database needs PostgreSQL
 ├── scheduler/src/nexus_sched/   pure library
 │   ├── algorithms/  policies/  placement/  optimization/
@@ -40,6 +40,10 @@ Allocation (`allocation/` in the blueprint) lives in `backend/.../scheduler`, be
 ### Rules inside a module
 
 Each module has `router.py` (HTTP only), `service.py` (use cases, the public interface), `domain.py` (rules, no I/O), `repository.py` (SQL) and `schemas.py`. A module may import another module's `service` and nothing else. `import-linter` checks this in CI.
+
+The gateway checks every request under `/api/v1` before an endpoint runs: token and session, rate limit, temporary password. An endpoint is open only if it is listed in `PUBLIC` in `gateway/api.py`, so a new one is protected by default. Routers get the caller as `Caller` from `platform/http.py`.
+
+The api has a second database role, `nexus_system`, with its own connections. Only the identity module gets it, because login has to find a user before the organization is known.
 
 ## 2. Unit of work
 
