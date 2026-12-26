@@ -256,7 +256,9 @@ async def change_state(
     await repository.add_event(
         tx, job.org_id, job.id, "state_changed", before, after, reason, detail, attempt
     )
-    event = JobStateChanged(from_state=before, to_state=after, reason=reason, attempt_no=attempt)
+    event = JobStateChanged(
+        from_state=before, to_state=after, reason=reason, attempt_no=attempt, team_id=job.team_id
+    )
     tx.emit(event, entity_id=job.id, entity_version=version)
 
 

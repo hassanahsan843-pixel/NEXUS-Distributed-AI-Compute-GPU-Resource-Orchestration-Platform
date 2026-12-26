@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, Request
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from nexus.gateway.live import Live
 from nexus.identity.router import create_key_router
 from nexus.identity.router import create_router as identity_router
 from nexus.identity.service import Identity
@@ -51,9 +52,9 @@ def _uuid(value: str) -> UUID:
 
 def install_api(
     app: FastAPI, settings: Settings, engine: AsyncEngine, system: AsyncEngine, limiter: RateLimiter
-) -> None:
-    if settings.jwt_private_key is None:
-        raise ValueError("the api needs a signing key")
+) -> Live:
+    if settings.jwt_private_key is None or settings.redis_url is None:
+        raise ValueError("the api needs a signing key and Redis")
     previous = settings.jwt_previous_key
     tokens = Tokens(
         settings.jwt_private_key.get_secret_value(), previous.get_secret_value() if previous else None
@@ -110,6 +111,13 @@ def install_api(
     api.include_router(queue_router(Queues(own)))
     api.include_router(job_router(jobs))
     api.include_router(monitoring_router(Monitoring(hardware, jobs)))
+    live = Live(
+        identity,
+        limiter,
+        settings.redis_url.get_secret_value(),
+        {"job": jobs.get, "node": hardware.node},
+    )
+    live.install(app, api, PREFIX)
     app.include_router(api)
 
     generate = app.openapi
@@ -124,3 +132,4 @@ def install_api(
         return document
 
     app.openapi = openapi  # type: ignore[method-assign]
+    return live

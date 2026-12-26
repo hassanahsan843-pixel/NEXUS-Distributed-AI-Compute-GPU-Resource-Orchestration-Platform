@@ -101,6 +101,32 @@ scheduling: {{priority: HIGH}}
 recovery: {{retries: 3, checkpointing: true}}
 """
 
+# In the api container, but over the web server of the console: the way of a browser.
+LIVE = """
+import asyncio, json, sys, urllib.request, websockets
+token, org, job = sys.stdin.read().split(maxsplit=2)
+def post(path, body):
+    headers = {"Authorization": "Bearer " + token, "X-Org-Id": org, "Idempotency-Key": "smoke-live"}
+    headers["Content-Type"] = "application/yaml"
+    address = "http://console:8080/api/v1" + path
+    return json.loads(urllib.request.urlopen(urllib.request.Request(address, body.encode(), headers)).read())
+async def main():
+    ticket = post("/ws-tickets", "")["ticket"]
+    address = "ws://console:8080/api/v1/ws?ticket=" + ticket
+    async with websockets.connect(address) as socket, asyncio.timeout(20):
+        await socket.send(json.dumps({"op": "subscribe", "topics": ["jobs", "job:" + org]}))
+        first = [json.loads(await socket.recv())["type"] for _ in range(2)]
+        job_id, version = post("/jobs", job)["id"], 0
+        while version < 3:
+            message = json.loads(await socket.recv())
+            version = message["version"] if message["id"] == job_id else 0
+    try:
+        await websockets.connect(address)
+    except websockets.InvalidStatus as error:
+        print(ticket, *first, version, error.response.status_code)
+asyncio.run(main())
+"""
+
 
 def http(service: str, path: str, user: str = "") -> tuple[int, str]:
     request = urllib.request.Request(f"http://127.0.0.1:{BASE[f'NEXUS_{service}_PORT']}{path}")
@@ -373,6 +399,18 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
         return [q["depth"] for q in queues if q["name"] == "vision"] == [1]
 
     check("a job is accepted once, checked and waits in its queue", job)
+
+    def live() -> bool:
+        """TC-INT-08 and TC-SEC-21 over all parts: worker, Redis, api and web server."""
+        find = "SELECT o.id || ' ' || t.id FROM nexus.teams t JOIN nexus.organizations o ON o.id = org_id"
+        org, team = dc(*psql, "-c", find + " WHERE t.name = 'vision'").split()
+        given = f"{values['access token']} {org} " + JOB.format(team=team).replace("image-classifier", "live")
+        ticket, *found = dc("exec", "-T", "api", "python", "-c", LIVE, stdin=given).split()
+        if sorted(found[:2]) + found[2:] != ["refused", "subscribed", "3", "403"]:
+            raise AssertionError(found)
+        return len(ticket) > 40 and ticket not in dc("logs", "api", "console", "worker")
+
+    check("a change arrives over the WebSocket, and a ticket works once and is in no log", live)
 
     def console() -> bool:
         """The console in a real browser, with the 20 nodes and the job from above and one with a script as its name."""

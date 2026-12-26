@@ -69,6 +69,10 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(line, ensure_ascii=False)
 
 
+def _without_websockets(record: logging.LogRecord) -> bool:
+    return "WebSocket" not in str(record.msg)
+
+
 def configure_logging(service: str, level: str) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter(service))
@@ -76,4 +80,6 @@ def configure_logging(service: str, level: str) -> None:
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logger = logging.getLogger(name)
         logger.handlers, logger.propagate = [], True
+    # uvicorn logs the address of each WebSocket with its ticket. The gateway writes its own line.
+    logging.getLogger("uvicorn.error").addFilter(_without_websockets)
     logging.getLogger("uvicorn.access").disabled = True  # the gateway writes its own line per request

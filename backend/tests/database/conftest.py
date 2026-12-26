@@ -143,8 +143,8 @@ async def browser(
     """Each call is another browser, with its own cookies and address."""
     app = create_app(health=Health(ready={}, alive={}, timeout=1), engine=api_engine)
     limiter = RateLimiter(redis)
-    settings = Settings(service="api", database_url="postgresql+asyncpg://u:p@h/d")  # type: ignore[arg-type]
-    install_api(app, settings, api_engine, worker_engine, limiter)
+    settings = Settings(service="api", database_url="postgresql+asyncpg://u:p@h/d", redis_url=REDIS)  # type: ignore[arg-type]
+    live = install_api(app, settings, api_engine, worker_engine, limiter)
     opened: list[httpx.AsyncClient] = []
 
     def open_browser(address: str = "") -> httpx.AsyncClient:
@@ -155,6 +155,7 @@ async def browser(
     yield open_browser
     for client in opened:
         await client.aclose()
+    await live.stop()
 
 
 @pytest.fixture

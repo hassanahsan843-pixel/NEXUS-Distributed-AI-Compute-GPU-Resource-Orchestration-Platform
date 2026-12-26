@@ -1,6 +1,6 @@
 import { createServer, request } from "node:http";
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type WebSocketRoute } from "@playwright/test";
 
 const value = (name: string) => {
   const found = process.env[name];
@@ -19,7 +19,8 @@ const strange: string[] = [];
 /** Whatever the content policy blocks, or fails in the program, is an error in the console of the browser. */
 function watch(context: BrowserContext) {
   context.on("console", (message) => {
-    const answer = message.text().startsWith("Failed to load resource");
+    // A reload also ends the live connection. That it works has a test of its own.
+    const answer = /^(Failed to load resource|WebSocket connection to \S+ failed)/.test(message.text());
     if (message.type() === "error" && !answer) strange.push(message.text());
   });
   context.on("weberror", (error) => strange.push(String(error.error())));
@@ -108,6 +109,74 @@ test("TC-E2E-03: every page with resources marks the simulated ones", async () =
   await expect(main.getByText("Simulated", { exact: true })).toHaveCount(1);
   await expect(main.getByText("Sim", { exact: true })).toHaveCount(4);
   await accessible(page);
+});
+
+/** Submits a job over the API, as somebody else would. */
+async function colleague(context: BrowserContext) {
+  const post = async (path: string, data: object, headers = {}) => {
+    const answer = await context.request.post(`/api/v1${path}`, { data, headers });
+    expect(answer.ok(), await answer.text()).toBe(true);
+    return (await answer.json()) as Record<string, string>;
+  };
+  const login = await post("/auth/login", { email: ADMIN, password: value("ADMIN_PASSWORD") });
+  const headers = { Authorization: `Bearer ${login.access_token}` };
+  const list = async (path: string, more = {}) => {
+    const answer = await context.request.get(`/api/v1${path}`, { headers: { ...headers, ...more } });
+    return ((await answer.json()) as { items: { id: string; name: string }[] }).items;
+  };
+  const org = (await list("/organizations")).find((x) => x.name === "Aurora Research")?.id ?? "";
+  const team = (await list("/teams", { "X-Org-Id": org })).find((x) => x.name === "vision")?.id;
+  return (name: string) =>
+    post(
+      "/jobs",
+      {
+        name,
+        type: "BATCH",
+        team_id: team,
+        resources: { cpu: 1, memory: "1Gi" },
+        execution: { image: "x:1", command: ["x"] },
+      },
+      { ...headers, "X-Org-Id": org, "Idempotency-Key": name.replace(" ", "-") },
+    );
+}
+
+test("TC-INT-08: a change shows by itself, and none is missed after a loss of the connection", async ({
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const other = await browser.newContext();
+  const submit = await colleague(other);
+  const run = String(Date.now());
+  const tab = await engineer.newPage();
+  const connections: WebSocketRoute[] = [];
+  let open = true;
+  await tab.routeWebSocket(/\/api\/v1\/ws\?/, (socket) => {
+    if (!open) return void socket.close();
+    socket.connectToServer();
+    connections.push(socket);
+  });
+  await tab.goto("/jobs");
+  await expect(tab.getByRole("table")).toBeVisible();
+  await expect.poll(() => connections.length).toBe(1);
+  // Without a hint, the page would ask only once a minute.
+  await submit(`first ${run}`);
+  await expect(tab.getByRole("row", { name: `first ${run}` })).toContainText("Queued");
+
+  open = false;
+  await connections[0]?.close();
+  await submit(`second ${run}`);
+  await expect(tab.getByText("Live updates paused")).toBeVisible({ timeout: 15_000 });
+  await expect(tab.getByRole("row", { name: `second ${run}` })).toContainText("Queued");
+  await accessible(tab);
+
+  open = true;
+  await submit(`third ${run}`);
+  await tab.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(tab.getByText("Live updates paused")).toBeHidden();
+  await expect(tab.getByRole("row", { name: `third ${run}` })).toContainText("Queued");
+  await submit(`fourth ${run}`);
+  await expect(tab.getByRole("row", { name: `fourth ${run}` })).toContainText("Queued");
+  await Promise.all([tab.close(), other.close()]);
 });
 
 /** Fast files and a slow API: only its answers take longer. */

@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Cpu, LayoutDashboard, ListChecks, LogOut, Server, Settings, Users } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink } from "react-router";
+import { Live } from "./api/live";
 import { organizationsQuery, type Me } from "./api/queries";
 import { session } from "./api/session";
 import { chooseTheme, themeOf, type Theme } from "./theme";
@@ -20,6 +21,7 @@ const PAGES = [
 
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [problem, setProblem] = useState("");
+  const paused = useLive(me.org_id);
   const leave = () => {
     session
       .logout()
@@ -66,10 +68,27 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
         </div>
       </header>
       <main id="content" tabIndex={-1} className="min-w-0 outline-none">
+        {paused && (
+          <p role="status" className="text-warn px-4 pt-4 font-medium lg:px-6">
+            Live updates paused. The pages refresh every 10 seconds.
+          </p>
+        )}
         {children}
       </main>
     </div>
   );
+}
+
+/** One connection, for the organization of this tab. Returns whether the pages have to do without. */
+function useLive(organization: string | null | undefined): boolean {
+  const client = useQueryClient();
+  const [live] = useState(() => new Live(client));
+  useEffect(() => {
+    if (!organization) return;
+    live.start();
+    return () => live.stop();
+  }, [live, organization]);
+  return useSyncExternalStore(live.subscribe, () => live.paused);
 }
 
 /** Members choose among their organizations, a Super Admin among all. */

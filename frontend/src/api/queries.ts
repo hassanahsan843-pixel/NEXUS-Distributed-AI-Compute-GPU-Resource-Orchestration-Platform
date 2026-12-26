@@ -11,7 +11,8 @@ export type Gpu = Schemas["Gpu"];
 export type Job = Schemas["Job"];
 type JobFilter = Pick<NonNullable<operations["listJobs"]["parameters"]["query"]>, "state" | "type">;
 
-const LIVE = 10_000; // until live updates come over a WebSocket (G1-T16)
+const MEASURED = 10_000; // load, memory and heartbeats change all the time, without a hint
+const HINTED = 60_000; // a hint comes with every change (live.ts); this is only for a hint that got lost
 
 export const createQueryClient = () =>
   new QueryClient({
@@ -49,7 +50,7 @@ export const nodesQuery = () =>
     queryKey: [inside(), "nodes"],
     queryFn: ({ signal }) =>
       allPages((cursor) => dataOf(api.GET("/nodes", { signal, params: { query: page(cursor) } }))),
-    refetchInterval: LIVE,
+    refetchInterval: MEASURED,
   });
 
 export const jobsQuery = (filter: JobFilter) =>
@@ -65,14 +66,14 @@ export const jobsQuery = (filter: JobFilter) =>
     initialPageParam: "",
     getNextPageParam: (page) => page.next_cursor,
     placeholderData: keepPreviousData,
-    refetchInterval: LIVE,
+    refetchInterval: HINTED,
   });
 
 export const clusterQuery = () =>
   queryOptions({
     queryKey: [inside(), "cluster"],
     queryFn: ({ signal }) => dataOf(api.GET("/metrics/cluster", { signal })),
-    refetchInterval: LIVE,
+    refetchInterval: MEASURED,
   });
 
 export const queuesQuery = () =>
@@ -80,14 +81,14 @@ export const queuesQuery = () =>
     queryKey: [inside(), "queues"],
     queryFn: ({ signal }) =>
       allPages((cursor) => dataOf(api.GET("/queues", { signal, params: { query: page(cursor) } }))),
-    refetchInterval: LIVE,
+    refetchInterval: HINTED,
   });
 
 export const nodeQuery = (node_id: string) =>
   queryOptions({
     queryKey: [inside(), "nodes", node_id],
     queryFn: ({ signal }) => dataOf(api.GET("/nodes/{node_id}", { signal, params: { path: { node_id } } })),
-    refetchInterval: LIVE,
+    refetchInterval: MEASURED,
   });
 
 export const poolsQuery = () =>
@@ -110,7 +111,7 @@ export const jobQuery = (job_id: string) =>
         ? false
         : data && ["SUBMITTED", "VALIDATING"].includes(data.state)
           ? 1_500
-          : LIVE,
+          : HINTED,
   });
 
 /** `version` changes with the state of the job, and then there is something new in its history. */

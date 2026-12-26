@@ -17,6 +17,7 @@ dependencies = [
   "redis",
   "sqlalchemy[asyncio]",
   "uvicorn",
+  "websockets",
 ]
 
 [dependency-groups]

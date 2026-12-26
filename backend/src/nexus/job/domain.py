@@ -67,6 +67,7 @@ class JobStateChanged(EventData, type="job.state_changed.v1", topic="nexus.jobs"
     to_state: JobState
     reason: str | None
     attempt_no: int | None
+    team_id: UUID | None = None  # missing in events before v0.1.0
 
 
 # ---- units: exact integers, or a refusal with a text for people

@@ -183,7 +183,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a single-use ticket for the WebSocket */
+        /**
+         * Create a single-use ticket for the WebSocket
+         * @description Valid once and for 30 seconds. An API key gets none. How to use it is in section 7 of the API guide.
+         */
         post: operations["createWsTicket"];
         delete?: never;
         options?: never;
@@ -3289,8 +3292,8 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listOrganizations: {

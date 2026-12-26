@@ -117,7 +117,7 @@ services:
       NEXUS_ENVIRONMENT: local
       NEXUS_DATABASE_URL: postgresql+asyncpg://nexus_api:${NEXUS_DATABASE_API_PASSWORD:?}@postgres:5432/nexus
       NEXUS_DATABASE_DIRECT_URL: &system postgresql+asyncpg://nexus_system:${NEXUS_DATABASE_SYSTEM_PASSWORD:?}@postgres:5432/nexus
-      NEXUS_REDIS_URL: redis://:${NEXUS_REDIS_PASSWORD:?}@redis:6379/0
+      NEXUS_REDIS_URL: &redis redis://:${NEXUS_REDIS_PASSWORD:?}@redis:6379/0
       NEXUS_JWT_PRIVATE_KEY: ${NEXUS_JWT_PRIVATE_KEY:?run "task env"}
       NEXUS_AGENT_CA_FILE: /var/lib/nexus/ca/ca.crt
       NEXUS_AGENT_CA_KEY_FILE: /var/lib/nexus/ca/ca.key
@@ -153,7 +153,10 @@ services:
   worker:
     <<: *backend
     command: [python, -m, nexus.main_worker]
-    environment: { NEXUS_ENVIRONMENT: local, NEXUS_DATABASE_DIRECT_URL: *system }
+    environment:
+      NEXUS_ENVIRONMENT: local
+      NEXUS_DATABASE_DIRECT_URL: *system
+      NEXUS_REDIS_URL: *redis
     mem_limit: 410m
 
   kafka:
