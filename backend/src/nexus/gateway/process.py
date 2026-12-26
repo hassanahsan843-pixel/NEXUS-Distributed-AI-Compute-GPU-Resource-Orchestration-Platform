@@ -75,6 +75,9 @@ async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
             log_config=None,
             access_log=False,
             server_header=False,
+            # Rate limits and the audit log need the address of the person, not that of the console.
+            proxy_headers=bool(settings.trusted_proxies),
+            forwarded_allow_ips=settings.trusted_proxies,
             timeout_graceful_shutdown=settings.shutdown_grace_seconds,
         )
     )

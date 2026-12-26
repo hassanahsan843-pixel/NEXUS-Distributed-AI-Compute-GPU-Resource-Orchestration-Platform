@@ -103,6 +103,7 @@ async def test_a_copied_refresh_token_ends_the_session(browser: Connect, owner: 
     assert (await refresh(thief, stolen)).status_code == 200
     assert (await refresh(thief)).status_code == 200  # twice, so the copy is not simply the token before
     assert await status(thief) == 200
+    await owner.execute("UPDATE nexus.sessions SET refreshed_at = refreshed_at - interval '10 seconds'")
     assert (await refresh(victim)).status_code == 401
     assert await status(thief) == 401
     assert (await refresh(thief)).status_code == 401
@@ -114,7 +115,20 @@ async def test_one_refresh_token_works_once_even_at_the_same_moment(browser: Con
     await register(c)
     token = await log_in(c)
     answers = await asyncio.gather(*(refresh(browser(), token) for _ in range(4)))
-    assert sorted(a.status_code for a in answers) == [200, 401, 401, 401]
+    assert sorted(a.status_code for a in answers) == [200, 409, 409, 409]
+
+
+async def test_a_page_reloaded_twice_stays_logged_in(browser: Connect, owner: asyncpg.Connection) -> None:
+    c, second = browser(), browser()
+    await register(c)
+    token = await log_in(c)
+    assert (await refresh(c)).status_code == 200
+    await owner.execute("UPDATE nexus.sessions SET refreshed_at = refreshed_at - interval '8 seconds'")
+    repeated = await refresh(second, token)
+    assert (repeated.status_code, repeated.json()["code"]) == (409, "REQUEST_IN_PROGRESS")
+    assert "set-cookie" not in repeated.headers
+    assert await status(c) == 200
+    assert (await refresh(c)).status_code == 200
 
 
 async def test_a_session_ends_when_it_is_idle_and_after_thirty_days(

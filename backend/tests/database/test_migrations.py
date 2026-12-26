@@ -62,16 +62,16 @@ async def test_the_migrations_create_the_designed_schema(new_database: NewDataba
 
 async def test_up_again_down_and_up(new_database: NewDatabase) -> None:
     name = await new_database("steps")
-    assert await migrate(settings(name)) == "0005"
+    assert await migrate(settings(name)) == "0006"
     connection = await asyncpg.connect(url(name))
     await connection.execute("INSERT INTO nexus.organizations (name, slug) VALUES ('Kept', 'kept')")
-    assert await migrate(settings(name)) == "0005"
+    assert await migrate(settings(name)) == "0006"
     assert await connection.fetchval("SELECT count(*) FROM nexus.organizations") == 1
     assert await migrate(settings(name), "0001") == "0001"
-    assert await migrate(settings(name)) == "0005"
+    assert await migrate(settings(name)) == "0006"
     assert await migrate(settings(name), "base") is None
     assert await connection.fetchval("SELECT to_regnamespace('nexus')") is None
-    assert await migrate(settings(name)) == "0005"
+    assert await migrate(settings(name)) == "0006"
     await connection.close()
 
 
@@ -87,13 +87,13 @@ async def test_a_failed_migration_leaves_no_trace(new_database: NewDatabase) -> 
     assert await connection.fetchval("SELECT to_regnamespace('nexus')") is None
     assert await connection.fetchval("SELECT to_regclass('public.alembic_version')") is None
     await connection.execute("DROP EVENT TRIGGER stop")
-    assert await migrate(settings(name)) == "0005"
+    assert await migrate(settings(name)) == "0006"
     await connection.close()
 
 
 async def test_two_migrations_at_once(new_database: NewDatabase) -> None:
     name = await new_database("twice")
-    assert await asyncio.gather(*(migrate(settings(name)) for _ in range(3))) == ["0005"] * 3
+    assert await asyncio.gather(*(migrate(settings(name)) for _ in range(3))) == ["0006"] * 3
 
 
 async def test_the_roles_have_their_passwords_and_no_special_rights(database: str) -> None:

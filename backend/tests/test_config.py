@@ -114,3 +114,19 @@ def test_the_api_needs_redis_a_signing_key_and_the_system_role(
     error = capsys.readouterr().err
     assert name in error
     assert "hunter22" not in error
+
+
+@pytest.mark.parametrize(
+    ("proxies", "works"), [("10.0.0.5, 10.1.0.0/16", True), ("*", False), ("web", False)]
+)
+def test_only_named_addresses_are_trusted_as_proxies(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], proxies: str, works: bool
+) -> None:
+    monkeypatch.setenv("NEXUS_DATABASE_DIRECT_URL", "postgresql+asyncpg://nexus_system:x@db:5432/nexus")
+    monkeypatch.setenv("NEXUS_TRUSTED_PROXIES", proxies)
+    if works:
+        assert load_settings("worker").trusted_proxies == proxies
+        return
+    with pytest.raises(SystemExit):
+        load_settings("worker")
+    assert "NEXUS_TRUSTED_PROXIES must look like" in capsys.readouterr().err

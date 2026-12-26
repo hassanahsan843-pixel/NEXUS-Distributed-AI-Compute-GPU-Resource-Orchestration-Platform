@@ -28,7 +28,7 @@ During implementation, FastAPI generates its own OpenAPI document. CI compares i
 | Workload | Attempt token, valid only for `/workload/*` and one attempt |
 | Agent | Client certificate, gRPC only |
 
-If an old refresh token is used again, the whole session is revoked, because the token may have been stolen. This holds for every earlier token of the session. So two tabs must not refresh at the same moment; the console coordinates this.
+If an old refresh token is used again, the whole session is revoked, because the token may have been stolen. This holds for every earlier token of the session. So two tabs must not refresh at the same moment; the console coordinates this. One exception: within 10 seconds after a refresh, the earlier token gets 409 `REQUEST_IN_PROGRESS` and the session goes on. A page that is reloaded twice sends the same token twice, and that is no theft. The earlier token never gives access.
 
 A session ends after 7 days without a refresh, and 30 days after the login at the latest. Every request checks the session in the database, so a logout, a disabled account or a removed membership takes effect at once.
 

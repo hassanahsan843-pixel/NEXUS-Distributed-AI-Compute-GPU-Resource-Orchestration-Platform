@@ -99,7 +99,7 @@ erDiagram
 | 7 | predictor_versions, predictions |
 | 8 | cost_rates, usage_records, budgets |
 
-Migration `0001` delivers generation 1. `0002` to `0005` change it. The permission matrix is in the code (`nexus/platform/permissions.py`), and a test compares it with the API guide.
+Migration `0001` delivers generation 1. `0002` to `0006` change it. The permission matrix is in the code (`nexus/platform/permissions.py`), and a test compares it with the API guide.
 
 ## 3. How the required concepts are used
 

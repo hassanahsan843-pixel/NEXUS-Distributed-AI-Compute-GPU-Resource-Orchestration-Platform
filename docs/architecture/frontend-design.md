@@ -4,9 +4,24 @@ The console is a tool for people operating expensive hardware. It should let the
 
 ## 1. Stack and structure
 
-React, TypeScript (strict), Vite, Tailwind CSS, TanStack Query (server state), React Router, Recharts (charts), React Flow (topology and lineage), Zod (forms). API types are generated from [openapi.yaml](../api/openapi.yaml), so a contract change that breaks the console fails the build.
+React, TypeScript (strict), Vite, Tailwind CSS, TanStack Query (server state), React Router, Recharts (charts), React Flow (topology and lineage), Zod (forms). The last three join with the first page that needs them. API types are generated from [openapi.yaml](../api/openapi.yaml), so a contract change that breaks the console fails the build.
 
 Server data lives only in TanStack Query. Filters and tabs live in the URL, so any view can be shared. There is no global store.
+
+```text
+frontend/
+├── src/api/       types from the contract, client, login of the tab, queries
+├── src/ui/        design system: controls, states, meters, page frames
+├── src/pages/     one file for each page
+├── nginx/         web server: files, security headers, /api to the api
+└── e2e/           Playwright, run by `task test:integration`
+```
+
+**One origin.** The web server passes `/api` on to the api, so there is no CORS, and the login cookie never leaves the site. The content security policy allows only files of the console itself: no inline script or style, no other host. ESLint refuses raw HTML.
+
+**Login.** The access token is only in the memory of a tab; the refresh token is in a cookie that scripts cannot read. All tabs share this cookie and each token in it works once. So a lock of the browser lets one tab at a time renew, and requests that need a token at the same moment share one renewal. If a page is reloaded while a renewal is under way, the api answers 409 and the console asks again. A logout reaches every tab. If another person logs in in one tab, the others load again, so nothing of the first person stays visible.
+
+**Organization.** Each tab keeps its own, also after a reload. A member gets a token for it; a Super Admin sends `X-Org-Id`. Cached data is kept apart by organization.
 
 ## 2. Pages
 
@@ -66,8 +81,19 @@ The form and YAML editor show the same data. Validation runs on the server throu
 
 ## 6. Visual direction
 
-Dense and calm. A dark theme and a light theme with the same tokens, one accent colour for actions, and state colours used only for state. Tabular figures for numbers. Tables are the main element, with keyboard navigation; cards only on Overview. Animation is limited to changes in data. The final palette and component library are settled in generation 1 with a small set of screens, before other pages are built.
+Dense and calm. A dark theme and a light theme with the same tokens, one accent colour for actions, and state colours used only for state. Tabular figures for numbers. Tables are the main element, with keyboard navigation; cards only on Overview. Animation is limited to changes in data.
+
+Settled with the first three screens (login, GPU Explorer, Jobs) in G1-T14. The owner saw them on 2026-12-26 and went on with this design:
+
+| Subject | Choice |
+|---|---|
+| Tokens | In `src/app.css`, each colour with a light and a dark value. The palette of Tailwind is switched off, so no other colour can be used |
+| Colours | Neutral cool greys; plum as the accent for actions, because it is none of the state colours; green, blue, amber, red and grey for states |
+| Type | IBM Plex Sans with tabular figures, IBM Plex Mono for code; five sizes, base 14 px. The files come from the console itself |
+| Components | Own, on the elements of the browser. A library is added only for a control that needs one |
+| GPU Explorer | One row for each computer, its GPUs beside each other in the order of their slots. Bars are neutral, because a high load is not a fault; a missing value has a dashed outline and no bar |
+| Theme | Follows the system, or is chosen and kept in the browser |
 
 ## 7. Quality
 
-Targets: WCAG 2.2 AA; initial load under 250 KB compressed JavaScript; tables of more than 200 rows are virtualized; usable from 1280 px, readable from 768 px. Tests: Vitest for components, Playwright for flows, axe for accessibility.
+Targets: WCAG 2.2 AA; initial load under 250 KB compressed JavaScript; tables of more than 200 rows are virtualized; usable from 1280 px, readable from 768 px. The build fails above the limit; the first three screens need 120 KB. Tests: Vitest for components, Playwright for flows, axe for accessibility.

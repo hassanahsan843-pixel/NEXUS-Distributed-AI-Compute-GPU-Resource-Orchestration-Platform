@@ -54,6 +54,10 @@ for again in (register, connect):
     try: again()
     except grpc.RpcError as error: print(error.code().name)
 """
+# The same version as in frontend/package-lock.json, otherwise the tests do not start.
+BROWSER = (
+    "mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199"
+)
 LOG_FIELDS = {"time", "level", "service", "logger", "message", "org_id", "job_id", "attempt_id", "trace_id"}
 failed = 0
 ALL = ("--profile", "agent", "--profile", "sim")
@@ -252,7 +256,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
             dc("start", "redis")
         if codes != [204, 401, 200, 200, 200, 429]:
             raise AssertionError(codes)
-        values["access token"] = first["access_token"]
+        values["access token"], values["password of the administrator"] = first["access_token"], new
         path = "/node-pools/" + dc(*psql, "-c", "SELECT id FROM nexus.node_pools WHERE name = 'local'")
         code, made = post(path + "/bootstrap-tokens", {}, first["access_token"])
         if code != 201:
@@ -370,6 +374,34 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
 
     check("a job is accepted once, checked and waits in its queue", job)
 
+    def console() -> bool:
+        """The console in a real browser, with the 20 nodes and the job from above and one with a script as its name."""
+        org = dc(*psql, "-c", "SELECT id FROM nexus.organizations WHERE slug = 'aurora'")
+        team = dc(*psql, "-c", "SELECT id FROM nexus.teams WHERE name = 'vision'")
+        script = "<img src=x onerror=\"document.title='hacked'\"><script>document.title='hacked'</script>"
+        spec = JOB.format(team=team).replace("image-classifier", json.dumps(script)).replace("TRAINING", "BATCH")
+        headers = {"X-Org-Id": org, "Idempotency-Key": "smoke-script", "Content-Type": "application/yaml"}
+        code, answer = call("/jobs", spec, values["access token"], headers)
+        if code != 202:
+            raise AssertionError(answer)
+        out = dc("exec", "-T", "api", "python", "-m", "nexus.main_admin", "engineer@aurora.example")
+        values["password of the engineer"] = out.split("password: ")[1].split()[0]
+        os.environ["ENGINEER_PASSWORD"] = values["password of the engineer"]
+        os.environ["ADMIN_PASSWORD"] = values["password of the administrator"]
+        options = ("--rm", "--init", "--memory", "2g", "--network", "container:" + dc("ps", "-q", "console"))
+        folders = ("-v", f"{local.ROOT}:/repo:ro", "-v", "nexus-dev-node-modules:/repo/frontend/node_modules:ro")
+        secrets = ("-e", "ENGINEER_PASSWORD", "-e", "ADMIN_PASSWORD", "-e", "CI=1", "-w", "/repo/frontend")
+        test = ("node_modules/.bin/playwright", "test")
+        code, out = local.run("docker", "run", *options, *folders, *secrets, BROWSER, *test, timeout=400)
+        print("     in the browser: " + (re.search(r"\d+ passed \(.*\)", out) or ["none passed"])[0])
+        if code:
+            print(out[-3000:].encode("ascii", "replace").decode())
+        # The audit log has the address of the browser, which the console passes on.
+        found = "SELECT DISTINCT source_ip FROM nexus.audit_logs WHERE action = 'auth.login'"
+        return code == 0 and "127.0.0.1" in dc(*psql, "-c", found)
+
+    check("the console works in a browser: login, pages, tabs, organizations, accessibility", console)
+
     def silence() -> bool:
         """TC-INT-04 with the real times, and then a loss of 20 nodes at once."""
         began = time.monotonic()
@@ -428,7 +460,7 @@ def platform_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
     check(
         "migrating again changes nothing",
         lambda: (
-            '"schema_version": "0005"' in dc("run", "--rm", "migrate")
+            '"schema_version": "0006"' in dc("run", "--rm", "migrate")
             and dc(*psql, "-c", "SELECT count(*) FROM nexus.organizations") == "2"
         ),
     )
@@ -460,6 +492,17 @@ def observe_checks(values: dict[str, str]) -> None:
     check("Grafana refuses the default password", lambda: http("GRAFANA", "/api/org", "admin:admin")[0] == 401)
 
 
+def gateway(dc: Callable[..., str]) -> bool:
+    """The api is stopped. Afterwards it is replaced, so it can have another address."""
+    gone = (http("CONSOLE", "/jobs")[0], http("CONSOLE", "/api/v1/me")[0])
+    dc("up", "-d", "--no-deps", "--force-recreate", "api")
+    back = eventually(lambda: http("CONSOLE", "/api/v1/me")[0] == 401, 40)
+    if gone not in ((200, 502), (200, 504)) or not back:
+        raise AssertionError((gone, back))
+    log = dc("logs", "--no-log-prefix", "console")
+    return all(line.startswith("{") for line in log.splitlines() if "[error]" not in line)
+
+
 def failure_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
     dc("stop", "postgres")
     check("database lost: not ready", lambda: eventually(lambda: http("API", "/readyz")[0] == 503))
@@ -481,6 +524,7 @@ def failure_checks(dc: Callable[..., str], values: dict[str, str]) -> None:
             lambda lines=lines: all(x.keys() >= LOG_FIELDS for x in lines),
         )
         check(f"{service}: no secret in the log", lambda log=log: not any(v in log for v in values.values()))
+    check("the console works on without the api and finds it again", lambda: gateway(dc))
     code, out = local.run("docker", "run", "--rm", "--network", "none", "nexus-backend:dev")
     expected = "configuration error: NEXUS_DATABASE_URL is required for the api process"
     check("a missing setting stops the process with a clear message", lambda: (code, out) == (2, expected))

@@ -25,7 +25,13 @@ from nexus.identity.domain import (
 from nexus.identity.schemas import ApiKey as KnownKey
 from nexus.identity.schemas import ApiKeyCreate, ApiKeyCreated
 from nexus.identity.tokens import Claims, Tokens
-from nexus.platform.errors import NotAuthenticated, NotFound, NotPermitted, ValidationFailed
+from nexus.platform.errors import (
+    NotAuthenticated,
+    NotFound,
+    NotPermitted,
+    RequestInProgress,
+    ValidationFailed,
+)
 from nexus.platform.http import Client, Page, Principal
 from nexus.platform.idempotency import Reply, once
 from nexus.platform.permissions import MATRIX, Assignment, Role
@@ -148,6 +154,8 @@ class Identity:
                     renewed = RefreshToken.new(token.family)
                     row = await repository.rotate(tx, session.id, org, renewed)
                     return self._grant(session.user_id, row, org, renewed)
+                if session.just_refreshed:  # refused, too, but the session goes on
+                    raise RequestInProgress
                 await repository.revoke(tx, session.user_id, session.id)
                 tx.audit("auth.refresh_reused", "session", session.id, outcome="DENIED")
         raise NotAuthenticated("The session has ended")  # after the commit, which keeps the revocation
