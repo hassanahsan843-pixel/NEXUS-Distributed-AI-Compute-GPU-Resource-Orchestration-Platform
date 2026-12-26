@@ -72,7 +72,7 @@ async def test_every_role_at_every_endpoint(person: Person, owner: asyncpg.Conne
                 )
             checked += 1
             refused += not allowed
-    assert (checked, refused) == (150, 35)
+    assert (checked, refused) == (155, 35)
     assert (
         await owner.fetchval("SELECT count(*) FROM nexus.audit_logs WHERE action = 'access.denied'")
         == refused

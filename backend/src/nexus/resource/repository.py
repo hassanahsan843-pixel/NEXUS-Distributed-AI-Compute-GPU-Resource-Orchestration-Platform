@@ -153,6 +153,28 @@ _GPUS = text(
     " ORDER BY g.id LIMIT :limit"
 )
 
+# Jobs may use what is on READY nodes that are not cordoned. A lost node still has its last values, but nobody
+# measures them now.
+_TOTALS = text(
+    "WITH n AS (SELECT *, state = 'READY' AND NOT cordoned AS usable FROM nexus.nodes"
+    " WHERE state <> 'REMOVED'),"
+    " c AS (SELECT count(*) AS nodes, count(*) FILTER (WHERE simulated) AS simulated,"
+    " coalesce(sum(cpu_total_millis), 0) AS cpu, coalesce(sum(mem_total_bytes), 0) AS memory,"
+    " coalesce(sum(cpu_allocatable_millis) FILTER (WHERE usable), 0) AS cpu_usable,"
+    " coalesce(sum(mem_allocatable_bytes) FILTER (WHERE usable), 0) AS memory_usable,"
+    " coalesce(sum(cpu_allocated_millis), 0) AS cpu_allocated,"
+    " coalesce(sum(mem_allocated_bytes), 0) AS memory_allocated,"
+    " sum(mem_available_bytes) FILTER (WHERE state <> 'LOST') AS memory_available FROM n),"
+    " g AS (SELECT count(*) AS gpus,"
+    " count(*) FILTER (WHERE n.usable AND g.health = 'HEALTHY') AS gpus_usable,"
+    " count(g.utilization_pct) FILTER (WHERE n.state <> 'LOST') AS measured,"
+    " CAST(avg(g.utilization_pct) FILTER (WHERE n.state <> 'LOST') AS double precision) AS utilization,"
+    " sum(g.mem_used_bytes) FILTER (WHERE n.state <> 'LOST') AS memory_used"
+    " FROM nexus.gpus g JOIN n ON n.id = g.node_id)"
+    " SELECT c.*, g.*, now() AS as_of, coalesce((SELECT jsonb_object_agg(s.state, s.nodes) FROM"
+    " (SELECT state::text AS state, count(*) AS nodes FROM n GROUP BY state) s), '{}') AS by_state FROM c, g"
+).columns(by_state=JSONB)
+
 # Nodes that an organization may use. Lost ones count for "later", because they can come back. The condition
 # on the organization is needed too: the worker sees all. Nothing holds a GPU before generation 2 brings the
 # ledger.
@@ -352,6 +374,10 @@ async def gpus(
 ) -> Sequence[Row[Any]]:
     row = {"id": None, "nodes": None, "model": None, "health": None, "allocated": None} | by
     return (await tx.connection.execute(_GPUS, row | {"limit": limit, "after": after})).all()
+
+
+async def totals(tx: Transaction) -> Row[Any]:
+    return (await tx.connection.execute(_TOTALS)).one()
 
 
 async def machines(tx: Transaction, org: UUID) -> Sequence[Row[Any]]:

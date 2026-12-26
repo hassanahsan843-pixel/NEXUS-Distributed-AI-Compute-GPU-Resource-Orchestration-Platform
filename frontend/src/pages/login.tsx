@@ -1,5 +1,5 @@
 import { useState, type SubmitEvent, type ReactNode } from "react";
-import { ApiError } from "../api/problem";
+import { ApiError, explain } from "../api/problem";
 import { session } from "../api/session";
 import { Alert, Button, Field } from "../ui/controls";
 import { useTitle } from "../ui/page";
@@ -23,13 +23,12 @@ export const textOf = (form: FormData, name: string) => {
 };
 
 function messageOf(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Something in the console failed. Load the page again.";
-  if (error.code === "INVALID_CREDENTIALS")
+  if (error instanceof ApiError && error.code === "INVALID_CREDENTIALS")
     return "The email address or the password is wrong. After five wrong passwords in a row, the account is locked for a while.";
-  return error.detail ? `${error.message}. ${error.detail}.` : `${error.message}.`;
+  return explain(error instanceof Error ? error : new Error("unknown"));
 }
 
-export function Login() {
+export function Login({ children }: { children?: ReactNode }) {
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const send = async (event: SubmitEvent<HTMLFormElement>) => {
@@ -67,6 +66,7 @@ export function Login() {
         <Button type="submit" kind="primary" busy={busy}>
           {busy ? "Logging in…" : "Log in"}
         </Button>
+        {children}
       </form>
     </Entrance>
   );

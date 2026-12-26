@@ -62,4 +62,4 @@ root_package = "nexus"
 [[tool.importlinter.contracts]]
 name = "Processes, then gateway, then platform"
 type = "layers"
-layers = ["nexus.main_api | nexus.main_scheduler | nexus.main_worker | nexus.main_migrate | nexus.main_admin | nexus.main_ca", "nexus.gateway", "nexus.job", "nexus.identity | nexus.organization | nexus.queue | nexus.resource", "nexus.platform"]
+layers = ["nexus.main_api | nexus.main_scheduler | nexus.main_worker | nexus.main_migrate | nexus.main_admin | nexus.main_ca", "nexus.gateway", "nexus.monitoring", "nexus.job", "nexus.identity | nexus.organization | nexus.queue | nexus.resource", "nexus.platform"]

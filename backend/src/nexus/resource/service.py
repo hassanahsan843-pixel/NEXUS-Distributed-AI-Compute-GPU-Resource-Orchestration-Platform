@@ -41,7 +41,7 @@ from nexus.resource.schemas import (
     Registration,
 )
 
-__all__ = ["Fit", "Hardware", "Link", "Liveness", "Need", "Nodes", "Pools", "Stored", "fit_of"]
+__all__ = ["Capacity", "Fit", "Hardware", "Link", "Liveness", "Need", "Nodes", "Pools", "Stored", "fit_of"]
 log = logging.getLogger(__name__)
 INTERRUPTION = timedelta(seconds=10)  # of the rounds of Liveness, which should be a second apart
 
@@ -124,6 +124,28 @@ class Hardware:
         if not found:
             raise NotFound
         return found[0]
+
+    async def totals(self, caller: Principal) -> dict[str, Any]:
+        """All nodes the caller can see, as one."""
+        async with self._uow(caller)(caller.actor()) as tx:
+            row = await repository.totals(tx)
+        return {
+            "nodes_by_state": row.by_state,
+            "cpu_millis": Capacity(total=row.cpu, allocatable=row.cpu_usable, allocated=row.cpu_allocated),
+            "memory_bytes": Capacity(
+                total=row.memory,
+                allocatable=row.memory_usable,
+                allocated=row.memory_allocated,
+                available=row.memory_available,
+            ),
+            # Nothing can be allocated before generation 2 brings the ledger.
+            "gpus": Capacity(total=row.gpus, allocatable=row.gpus_usable, allocated=0),
+            "gpus_measured": row.measured,
+            "gpu_utilization_pct": row.utilization,
+            "gpu_memory_used_bytes": row.memory_used,
+            "simulated_share": row.simulated / row.nodes if row.nodes else 0,
+            "as_of": row.as_of,
+        }
 
 
 def _gpu(row: Row[Any]) -> Gpu:

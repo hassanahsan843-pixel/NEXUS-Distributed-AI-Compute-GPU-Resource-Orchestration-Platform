@@ -77,6 +77,13 @@ export class Session {
     this.#tabs.postMessage("in" satisfies Message);
   }
 
+  /** A new account, which is logged in at once. */
+  async register(display_name: string, email: string, password: string): Promise<void> {
+    const response = await post("register", { display_name, email, password });
+    if (!response.ok) throw await errorOf(response);
+    await this.login(email, password);
+  }
+
   async logout(): Promise<void> {
     const token = await this.token();
     if (token) {

@@ -18,8 +18,16 @@ import {
 import type { Schemas } from "../api/queries";
 import { words } from "../format";
 
-type State = Schemas["JobState"] | Schemas["NodeState"] | Schemas["Gpu"]["health"];
+export type State = Schemas["JobState"] | Schemas["NodeState"] | Schemas["Gpu"]["health"];
 type Look = [icon: LucideIcon, colour: string];
+
+export const NODE_STATES = [
+  "READY",
+  "REGISTERING",
+  "SUSPECT",
+  "DRAINING",
+  "LOST",
+] as const satisfies readonly Schemas["NodeState"][];
 
 const GOOD = "text-good";
 const ACTIVE = "text-active";

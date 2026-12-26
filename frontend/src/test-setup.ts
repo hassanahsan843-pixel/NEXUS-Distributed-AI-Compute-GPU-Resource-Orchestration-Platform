@@ -13,6 +13,16 @@ Object.defineProperty(navigator, "locks", {
   },
 });
 
+/** jsdom does not show dialogs either. */
+Object.assign(HTMLDialogElement.prototype, {
+  showModal(this: HTMLDialogElement) {
+    this.open = true;
+  },
+  close(this: HTMLDialogElement) {
+    this.open = false;
+  },
+});
+
 beforeEach(() => {
   last = Promise.resolve();
   sessionStorage.clear();

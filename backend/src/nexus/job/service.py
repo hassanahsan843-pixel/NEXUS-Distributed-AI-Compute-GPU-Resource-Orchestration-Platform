@@ -97,6 +97,13 @@ class Jobs:
         shown = [_job(row) for row in rows[: page.limit]]
         return shown, shown[-1].id if len(rows) > page.limit else None
 
+    async def by_state(self, caller: Principal) -> dict[str, int]:
+        """Unfinished jobs, and those that finished within a day."""
+        scope = caller.scope("job:read")
+        teams = None if scope.everywhere else scope.teams
+        async with self._api(caller.actor()) as tx:
+            return await repository.by_state(tx, caller.organization, teams)
+
     async def get(self, caller: Principal, job: UUID) -> Job:
         async with self._api(caller.actor()) as tx:
             row = await _readable(tx, caller, job)

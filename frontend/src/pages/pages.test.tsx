@@ -1,11 +1,9 @@
-import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
-import { MemoryRouter, useLocation } from "react-router";
 import { beforeEach, expect, test } from "vitest";
-import { createQueryClient, type Gpu, type Job, type Node } from "../api/queries";
+import { type Gpu, type Job, type Node } from "../api/queries";
 import { session } from "../api/session";
+import { show } from "../test-page";
 import { granted, refused, serve } from "../test-server";
 import { Gpus, totalsOf } from "./gpus";
 import { gpusOf, Jobs, reasonOf } from "./jobs";
@@ -19,19 +17,6 @@ beforeEach(async () => {
   serve({ "/auth/refresh": granted() });
   await session.renew();
 });
-
-const Address = () => <output>{useLocation().search}</output>;
-
-function show(page: ReactNode, address = "/") {
-  return render(
-    <QueryClientProvider client={createQueryClient()}>
-      <MemoryRouter initialEntries={[address]}>
-        {page}
-        <Address />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
 
 let number = 0;
 const gpu = (more: Partial<Gpu> = {}): Gpu => ({

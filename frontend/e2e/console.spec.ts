@@ -95,6 +95,21 @@ test("the GPUs of the cluster are shown, and the simulated ones are marked", asy
   await accessible(page);
 });
 
+test("TC-E2E-03: every page with resources marks the simulated ones", async () => {
+  const main = page.getByRole("main");
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(main.getByText(/(All|[1-9]\d*% of the) nodes are simulated$/)).toBeVisible();
+  await accessible(page);
+  await page.getByRole("link", { name: "Nodes", exact: true }).click();
+  await expect(page.getByRole("rowheader", { name: /Simulated$/ })).toHaveCount(20);
+  await accessible(page);
+  await page.getByRole("link", { name: "reference-07" }).click();
+  await expect(page.getByRole("heading", { name: "reference-07" })).toBeVisible();
+  await expect(main.getByText("Simulated", { exact: true })).toHaveCount(1);
+  await expect(main.getByText("Sim", { exact: true })).toHaveCount(4);
+  await accessible(page);
+});
+
 /** Fast files and a slow API: only its answers take longer. */
 async function slowly(delay: number, work: (address: string) => Promise<void>) {
   const server = createServer((incoming, outgoing) => {
@@ -171,6 +186,87 @@ test("a Super Admin chooses the organization", async ({ browser }) => {
     expect(answer.headers()).not.toHaveProperty("access-control-allow-origin");
   }
   await context.close();
+});
+
+test("TC-E2E-02: from the invitation to a job, by form and by YAML", async ({ browser }) => {
+  const [office, home] = await Promise.all([browser.newContext(), browser.newContext()]);
+  watch(office);
+  watch(home);
+  const admin = await office.newPage();
+  await admin.goto("/users");
+  await logIn(admin, ADMIN, value("ADMIN_PASSWORD"));
+  await admin.getByLabel("Organization", { exact: true }).selectOption("Aurora Research");
+  await expect(admin.getByRole("region", { name: "Members" })).toBeVisible();
+  await accessible(admin);
+  const run = String(Date.now()); // also a second run in the same database finds only its own things
+  const [email, first, second] = [`ada.${run}@example.test`, `form ${run}`, `yaml ${run}`];
+  const invite = admin.getByRole("button", { name: "Invite somebody" });
+  await invite.click();
+  await admin.keyboard.press("Escape");
+  await expect(admin.getByRole("dialog")).toBeHidden();
+  await expect(invite).toBeFocused();
+  await admin.keyboard.press("Enter");
+  await admin.getByLabel("Email address", { exact: true }).fill(email);
+  await admin.getByLabel("For", { exact: true }).selectOption("Team vision");
+  await admin.getByLabel("Role", { exact: true }).selectOption("ML Engineer");
+  await accessible(admin);
+  await admin.keyboard.press("Tab");
+  await admin.getByRole("button", { name: "Create invitation" }).click();
+  const link = (await admin.getByText("/join#").textContent()) ?? "";
+  await admin.getByRole("button", { name: "Done" }).click();
+  await expect(admin.getByRole("row", { name: new RegExp(email) })).toContainText(/[67] days/);
+  await admin.getByRole("button", { name: `Withdraw the invitation of ${email}` }).click();
+  await admin.keyboard.press("Escape");
+  for (const name of ["Organizations", "Settings"]) {
+    await admin.getByRole("link", { name }).click();
+    await expect(admin.getByRole("heading", { name, level: 1 })).toBeVisible();
+    await expect(admin.getByRole("table").first()).toBeVisible();
+    await accessible(admin);
+  }
+
+  const ada = await home.newPage();
+  const asked: string[] = [];
+  ada.on("request", (request) => asked.push(request.url()));
+  await ada.goto(link);
+  await ada.getByRole("button", { name: "I have no account yet" }).click();
+  await accessible(ada);
+  await ada.getByLabel("Your name", { exact: true }).fill("Ada");
+  await ada.getByLabel("Email address", { exact: true }).fill(email);
+  await ada.getByLabel("Password", { exact: true }).fill(NEW_PASSWORD);
+  await ada.keyboard.press("Enter");
+  await ada.getByRole("button", { name: "Accept the invitation" }).click();
+  await expect(ada.getByRole("heading", { name: "Overview" })).toBeVisible();
+  const token = link.split("#")[1] ?? "";
+  expect(token.length).toBeGreaterThan(20);
+  expect(asked.filter((address) => new URL(address).search.includes(token))).toEqual([]);
+  expect(ada.url()).not.toContain(token);
+
+  await ada.getByRole("link", { name: "Jobs" }).click();
+  await ada.getByRole("link", { name: "Submit a job" }).click();
+  await ada.getByRole("button", { name: "Submit job" }).click();
+  await expect(ada.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await accessible(ada);
+  await ada.getByLabel("Name", { exact: true }).fill(first);
+  await ada.getByLabel("Image", { exact: true }).fill("registry.example/vision/train:1");
+  await expect(ada.getByText("Fits now")).toBeVisible();
+  await ada.getByRole("button", { name: "Submit job" }).click();
+  await expect(ada.getByRole("heading", { name: first })).toBeVisible();
+  await expect(ada.getByText(/waits for a free place/)).toBeVisible();
+  await accessible(ada);
+
+  await ada.getByRole("link", { name: "Submit again with changes" }).click();
+  await ada.getByRole("button", { name: "YAML" }).click();
+  const text = await ada.getByLabel("Specification", { exact: true }).inputValue();
+  await ada
+    .getByLabel("Specification", { exact: true })
+    .fill(text.replace(first, second) + "# from the keyboard\n");
+  await accessible(ada);
+  await ada.getByRole("button", { name: "Submit job" }).click();
+  await expect(ada.getByRole("heading", { name: second })).toBeVisible();
+  await ada.getByRole("link", { name: "Jobs" }).last().click();
+  for (const name of [first, second])
+    await expect(ada.getByRole("row", { name: new RegExp(name) })).toContainText("Queued");
+  await Promise.all([office.close(), home.close()]);
 });
 
 test.afterEach(() => {

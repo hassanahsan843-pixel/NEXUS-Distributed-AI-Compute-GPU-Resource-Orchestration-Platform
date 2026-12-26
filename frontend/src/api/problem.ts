@@ -25,6 +25,12 @@ export class ApiError extends Error {
   }
 }
 
+/** What went wrong, for people. */
+export function explain(error: Error): string {
+  if (!(error instanceof ApiError)) return "Something in the console failed. Load the page again.";
+  return error.detail ? `${error.message}. ${error.detail.replace(/\.$/, "")}.` : `${error.message}.`;
+}
+
 /** A proxy in between can answer with a page instead of a problem. */
 export async function errorOf(response: Response): Promise<ApiError> {
   const isProblem = response.headers.get("content-type")?.includes("application/problem+json");
