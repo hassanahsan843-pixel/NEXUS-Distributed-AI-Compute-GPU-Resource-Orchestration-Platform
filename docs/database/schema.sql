@@ -122,7 +122,8 @@ CREATE TABLE sessions (
   user_agent text,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
-  revoked_at timestamptz
+  revoked_at timestamptz,
+  refreshed_at timestamptz                  -- the same token again within 10 s is a repetition, not a theft
 );
 CREATE INDEX sessions_user_ix ON sessions (user_id) WHERE revoked_at IS NULL;
 

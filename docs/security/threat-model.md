@@ -50,7 +50,7 @@ STRIDE: S spoofing, T tampering, R repudiation, I information disclosure, D deni
 |---|---|---|---|---|---|
 | TH-01 | User reads data of another organization by changing an ID | I | Critical | Tenant from token only; repository filter; row-level security; 404 | TC-SEC-01, 02 |
 | TH-02 | User raises own role or acts outside their team | E | Critical | Central permission check, denied by default; roles from the database; no self-promotion; permission matrix test | TC-SEC-03 |
-| TH-03 | Password guessing, stolen token | S | High | Argon2id, lockout with delay, 10-min tokens, refresh rotation with reuse detection, login limit | TC-SEC-04 |
+| TH-03 | Password guessing, stolen token | S | High | Argon2id, lockout with delay, 10-min tokens, refresh rotation with reuse detection (from 10 s after a refresh), login limit | TC-SEC-04 |
 | TH-04 | API key leaks | S, I | High | Shown once, stored hashed, scopes, expiry, recognizable prefix for secret scanners, last use visible | TC-SEC-05 |
 | TH-05 | Workload escapes its container | E | Critical | Restricted pod security: no root, no privileges, no host paths, seccomp, all capabilities dropped, read-only root. Separate nodes for the control plane. Dedicated pools for sensitive tenants. gVisor evaluated in Gen 8 | TC-SEC-06 |
 | TH-06 | Workload reaches control plane, other tenants or cloud metadata | I, E | Critical | Default-deny network policy; allowed: DNS, workload API, storage, own gang. Metadata address blocked. CNI must enforce policies | TC-SEC-07 |

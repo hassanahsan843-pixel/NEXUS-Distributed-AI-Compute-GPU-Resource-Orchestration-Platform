@@ -26,7 +26,7 @@ nexus/
 ├── sdk/src/nexus_sdk/           metrics, checkpoints, launcher
 ├── ml/                          datasets, features, training, evaluation, registry
 ├── distributed-training/        ddp, fsdp, model-parallel, pipeline, examples
-├── frontend/
+├── frontend/                    web console: src/api, src/ui, src/pages, nginx, e2e
 ├── contracts/                   openapi.yaml, worker.proto, event schemas
 ├── infrastructure/              docker, helm, terraform, monitoring
 ├── tests/                       integration, concurrency, distributed, gpu, ml,

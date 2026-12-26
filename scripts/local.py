@@ -26,6 +26,7 @@ SECRETS = {
     "NEXUS_GRAFANA_PASSWORD": 12,
 }  # bytes
 PORTS = {  # variable: default, first profile that uses it
+    "NEXUS_CONSOLE_PORT": (41000, "core"),
     "NEXUS_API_PORT": (41001, "core"),
     "NEXUS_AGENT_PORT": (41002, "core"),
     "NEXUS_AGENT_BOOTSTRAP_PORT": (41003, "core"),
@@ -296,7 +297,7 @@ def main(arguments: list[str]) -> int:
             return 0
         case ["doctor", profile] if profile in PROFILES:
             return doctor(profile)
-        case ["export", ("backend" | "agent") as name]:
+        case ["export", ("backend" | "agent" | "console") as name]:
             return export_image(name)
         case ["agent"]:
             return agent()
@@ -307,7 +308,7 @@ def main(arguments: list[str]) -> int:
         case _:
             print(
                 f"usage: local.py env | doctor {'|'.join(PROFILES)} | seed | agent"
-                " | sim 1..100 reference|mixed | export backend|agent",
+                " | sim 1..100 reference|mixed | export backend|agent|console",
                 file=sys.stderr,
             )
             return 2

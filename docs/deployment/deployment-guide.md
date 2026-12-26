@@ -33,7 +33,7 @@ task doctor
 task up
 ```
 
-`doctor` checks tools, free memory, swap, load, free ports and the GPU. `up` runs it first and does not start if something would fail. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. The administrator's email and temporary password are printed once; the password must be changed at the first login. The console at http://localhost:41000 follows in G1-T14; until then use the API at http://localhost:41001.
+`doctor` checks tools, free memory, swap, load, free ports and the GPU. `up` runs it first and does not start if something would fail. `up` creates `.env` with random secrets if it is missing, builds images, runs migrations, loads seed data and waits until all services are healthy. The administrator's email and temporary password are printed once; the password must be changed at the first login. The console is at http://localhost:41000, the API at http://localhost:41001.
 
 | Command | Effect |
 |---|---|
@@ -44,6 +44,7 @@ task up
 | `task test:gpu` | Compares the agent with `nvidia-smi`, idle and under load. Needs an NVIDIA GPU |
 | `task sim NODES=20 CLUSTER=reference` | Adds simulated nodes. `CLUSTER=mixed` has different GPU sizes. Can be repeated; nodes keep their identity. The pool takes 100 nodes, counting earlier ones |
 | `task test` | Unit tests |
+| `task client` | Generates the types of the console after a change of `openapi.yaml` |
 | `task events` | Writes the JSON Schemas of the events after a change |
 | `task check` | Everything a change must pass before a commit |
 | `task test:database` | Migrations up and down, roles, tenant isolation, events, login and permissions, in a temporary PostgreSQL and Redis |
@@ -100,12 +101,14 @@ task gpu:train
 | `NEXUS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | Object storage | Keys |
 | `NEXUS_JWT_PRIVATE_KEY` | Signs access tokens (Ed25519): 64 hex digits, for example from `openssl rand -hex 32` | Yes |
 | `NEXUS_JWT_PREVIOUS_KEY` | Only while the key is changed: the old one, for at least 10 minutes | Yes |
-| `FORWARDED_ALLOW_IPS` | Address of the reverse proxy. Without it, limits per address see only the proxy | No |
+| `NEXUS_TRUSTED_PROXIES` | Addresses or networks of the console and of a reverse proxy, separated by commas. Only their `X-Forwarded-For` counts. Without it, limits per address and the audit log see only the proxy | No |
 | `NEXUS_MASTER_KEY_FILE` | Wraps the keys of stored secrets | Yes |
 | `NEXUS_AGENT_CA_FILE`, `NEXUS_AGENT_CA_KEY_FILE` | Private CA of the agents: `ca.crt` and `ca.key`. Required for the api | Key |
 | `NEXUS_AGENT_SERVER_NAMES` | Host names and addresses by which agents reach the api, separated by commas. Default `localhost,127.0.0.1` | No |
 | `NEXUS_AGENT_PORT`, `NEXUS_AGENT_BOOTSTRAP_PORT` | Ports inside the container: 8002 with mutual TLS, 8003 for registration. In the local `.env` the same names set the ports on this computer (41002, 41003) | No |
 | `NEXUS_PUBLIC_URL` | Address of the console | No |
+
+**Console** (image `nexus-console`): `NEXUS_API_UPSTREAM` is the `host:port` of the api, default `api:8000`. The console must have TLS in front of it: browsers keep the login cookie without TLS only on `localhost`. A proxy in front of the console is not supported yet, because the console then reports the address of that proxy; this follows with the cluster (generation 3).
 
 **Agent** on a worker node (image `nexus-agent`):
 

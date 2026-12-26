@@ -11,7 +11,7 @@ from uuid import UUID
 
 from sqlalchemy import Row, text
 
-from nexus.identity.domain import SESSION_IDLE, SESSION_LONGEST, ApiKey, RefreshToken
+from nexus.identity.domain import REFRESH_REPEAT, SESSION_IDLE, SESSION_LONGEST, ApiKey, RefreshToken
 from nexus.platform.uow import Transaction
 
 _BY_EMAIL = text(
@@ -61,12 +61,13 @@ _OPEN = text(
 )
 _BY_FAMILY = text(
     "SELECT s.id, s.user_id, s.org_id, s.refresh_hash, u.status,"
-    " s.revoked_at IS NULL AND s.expires_at > now() AS active"
+    " s.revoked_at IS NULL AND s.expires_at > now() AS active,"
+    " coalesce(s.refreshed_at > now() - CAST(:repeat AS interval), false) AS just_refreshed"
     " FROM nexus.sessions s JOIN nexus.users u ON u.id = s.user_id"
     " WHERE s.family_hash = :family FOR UPDATE OF s"
 )
 _ROTATE = text(
-    "UPDATE nexus.sessions SET refresh_hash = :hash, org_id = :org,"
+    "UPDATE nexus.sessions SET refresh_hash = :hash, org_id = :org, refreshed_at = now(),"
     " expires_at = least(now() + :idle, created_at + :longest) WHERE id = :id"
     " RETURNING id, CAST(extract(epoch FROM expires_at - now()) AS int) AS seconds"
 )
@@ -173,7 +174,8 @@ async def open_session(
 
 
 async def by_family(tx: Transaction, token: RefreshToken) -> Row[Any] | None:
-    return (await tx.connection.execute(_BY_FAMILY, {"family": token.family_hash})).one_or_none()
+    row = {"family": token.family_hash, "repeat": REFRESH_REPEAT}
+    return (await tx.connection.execute(_BY_FAMILY, row)).one_or_none()
 
 
 async def rotate(tx: Transaction, session: UUID, org: UUID | None, token: RefreshToken) -> Row[Any]:

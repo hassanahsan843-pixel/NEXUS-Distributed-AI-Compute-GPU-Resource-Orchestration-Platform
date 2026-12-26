@@ -1,0 +1,55 @@
+# The name of the API is looked up again and again, because its address changes when it is replaced.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=5s;
+upstream api {
+  zone api 64k;
+  server ${NEXUS_API_UPSTREAM} resolve;
+  keepalive 16;
+}
+
+server {
+  listen 8080;
+  root /usr/share/nginx/html;
+  absolute_redirect off;
+
+  # Scripts, styles and connections only from here. This stops injected code even if React's escaping is missed (TH-15).
+  add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+  add_header X-Content-Type-Options nosniff always;
+  add_header Referrer-Policy no-referrer always;
+  add_header Cross-Origin-Opener-Policy same-origin always;
+  add_header Cross-Origin-Resource-Policy same-origin always;
+  add_header Permissions-Policy "camera=(), geolocation=(), microphone=()" always;
+  add_header_inherit merge;
+
+  location = /healthz {
+    default_type text/plain;
+    return 200 "ok\n";
+  }
+
+  # The same origin for console and API: no CORS, and the login cookie is SameSite=Strict.
+  location /api/ {
+    client_max_body_size 1m;
+    proxy_pass http://api;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    # Replaced, not extended: what a caller claims about itself does not count.
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 60s;
+    # A request that was sent once may have changed something, so nginx never repeats it.
+    proxy_next_upstream off;
+    proxy_hide_header Server;
+  }
+
+  # The name of these files changes with their content.
+  location /assets/ {
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    try_files $uri =404;
+  }
+
+  location / {
+    add_header Cache-Control no-cache always;
+    try_files $uri /index.html;
+  }
+}

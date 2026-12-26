@@ -11,6 +11,8 @@ from nexus.platform.errors import NotAuthenticated
 ACCESS_SECONDS = 600
 SESSION_IDLE = timedelta(days=7)  # each refresh moves the end, up to
 SESSION_LONGEST = timedelta(days=30)  # after the login
+# A browser that reloads a page twice sends the same refresh token twice. For this long that is no theft.
+REFRESH_REPEAT = timedelta(seconds=10)
 FREE_ATTEMPTS = 4
 _API_KEY = re.compile(r"(nxk_[0-9a-f]{12})_([0-9a-f]{64})")
 

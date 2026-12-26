@@ -73,9 +73,10 @@ def test_compose_variables_ports_and_images() -> None:
     }
     for name, (default, _) in local.PORTS.items():
         assert set(re.findall(rf"\$\{{{name}:-(\d+)", text)) == {str(default)}
+    own = [f"nexus-{image}:dev" for image in ("backend", "agent", "console")]
     for name, service in yaml.safe_load(text)["services"].items():
         assert "mem_limit" in service, name
-        assert "@sha256:" in service["image"] or service["image"] in ("nexus-backend:dev", "nexus-agent:dev"), name
+        assert "@sha256:" in service["image"] or service["image"] in own, name
         assert all(str(port).startswith("127.0.0.1:") for port in service.get("ports", [])), name
 
 

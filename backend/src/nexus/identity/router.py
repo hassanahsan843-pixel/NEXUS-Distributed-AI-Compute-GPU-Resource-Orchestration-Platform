@@ -69,7 +69,7 @@ def create_router(identity: Identity) -> APIRouter:
         operation_id="refreshToken",
         openapi_extra=needs("public"),
         summary="Exchange the refresh cookie for a new access token",
-        responses=problems(400, 401, 422, 429),
+        responses=problems(400, 401, 409, 422, 429),
     )
     async def refresh(
         client: FromClient,

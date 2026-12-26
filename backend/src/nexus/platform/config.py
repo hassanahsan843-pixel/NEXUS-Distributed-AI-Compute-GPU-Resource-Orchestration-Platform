@@ -2,6 +2,7 @@
 
 import re
 import sys
+from ipaddress import ip_network
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urlsplit
@@ -43,6 +44,7 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
+    trusted_proxies: str = ""  # addresses or networks whose X-Forwarded-For counts, with commas
     database_url: SecretStr | None = None
     database_direct_url: SecretStr | None = None
     database_owner_url: SecretStr | None = None
@@ -84,6 +86,11 @@ class Settings(BaseSettings):
         for field in REQUIRED[self.service]:
             if field.startswith("database_"):
                 self._check_database(f"NEXUS_{field.upper()}", getattr(self, field))
+        for proxy in filter(None, self.trusted_proxies.split(",")):
+            try:
+                ip_network(proxy.strip())
+            except ValueError:
+                raise ValueError("NEXUS_TRUSTED_PROXIES must look like 10.0.0.5,10.1.0.0/16") from None
         if self.redis_url and not re.match(r"rediss?://[^/]", self.redis_url.get_secret_value()):
             raise ValueError("NEXUS_REDIS_URL must look like redis://:password@host:6379/0")
         for field in ("jwt_private_key", "jwt_previous_key"):

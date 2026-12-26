@@ -122,11 +122,25 @@ services:
       NEXUS_AGENT_CA_FILE: /var/lib/nexus/ca/ca.crt
       NEXUS_AGENT_CA_KEY_FILE: /var/lib/nexus/ca/ca.key
       NEXUS_AGENT_SERVER_NAMES: localhost,127.0.0.1,api
+      # The console, which gets another address at each start. The ports are open to this computer only.
+      NEXUS_TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
     ports:
       - "127.0.0.1:${NEXUS_API_PORT:-41001}:8000"
       - "127.0.0.1:${NEXUS_AGENT_PORT:-41002}:8002"
       - "127.0.0.1:${NEXUS_AGENT_BOOTSTRAP_PORT:-41003}:8003"
     mem_limit: 512m
+
+  console:   # web server: the files of the console, and /api goes on to the api
+    <<: *common
+    image: nexus-console:dev
+    pull_policy: never
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:uid=101,gid=101,mode=0700,size=16m"]
+    depends_on:
+      api: { condition: service_healthy }
+    ports: ["127.0.0.1:${NEXUS_CONSOLE_PORT:-41000}:8080"]
+    mem_limit: 64m
 
   scheduler:
     <<: *backend
