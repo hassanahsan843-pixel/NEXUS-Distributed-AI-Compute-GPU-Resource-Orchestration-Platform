@@ -42,7 +42,7 @@ async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
     engine = create_engine(settings)
     loops = loop_factory(engine, settings)
     ready: dict[str, Check] = {"database": lambda: ping(engine)}
-    system = limiter = agents = None
+    system = limiter = agents = live = None
     if settings.service == "api" and settings.redis_url:
         system = login = create_engine(settings, system=True)
         ready["login_database"] = lambda: ping(login)
@@ -55,7 +55,8 @@ async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
     )
     app = create_app(health=health, engine=engine)
     if system and limiter:
-        install_api(app, settings, engine, system, limiter)
+        live = install_api(app, settings, engine, system, limiter)
+        live.start()
         if authority:
             agents = AgentServer(
                 Nodes(UnitOfWork(system), authority),
@@ -73,6 +74,10 @@ async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
             host=settings.host,
             port=settings.port,
             log_config=None,
+            ws="websockets-sansio",
+            ws_max_size=16 * 1024,
+            ws_ping_interval=20,  # a connection without an answer for 20 s is closed
+            ws_ping_timeout=20,
             access_log=False,
             server_header=False,
             # Rate limits and the audit log need the address of the person, not that of the console.
@@ -94,6 +99,8 @@ async def serve(settings: Settings, loop_factory: LoopFactory) -> None:
             loop.stop()
         if agents:
             await agents.stop()
+        if live:
+            await live.stop()
         if tasks:
             _, unfinished = await asyncio.wait(tasks, timeout=settings.shutdown_grace_seconds)
             for task in unfinished:

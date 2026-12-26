@@ -96,7 +96,7 @@ task gpu:train
 | `NEXUS_DATABASE_URL`, `NEXUS_DATABASE_DIRECT_URL` | API role; direct system role for scheduler and worker, and for the login in the api | Yes |
 | `NEXUS_DATABASE_OWNER_URL` | Owner of the tables; only for the migration, never for a running process | Yes |
 | `NEXUS_DATABASE_API_PASSWORD`, `NEXUS_DATABASE_SYSTEM_PASSWORD` | The migration gives them to the roles `nexus_api` and `nexus_system` | Yes |
-| `NEXUS_REDIS_URL` | Redis | Yes |
+| `NEXUS_REDIS_URL` | Redis: limits, tickets and live updates, for the api and the worker | Yes |
 | `NEXUS_KAFKA_BROKERS` | Empty: events stay within the process | No |
 | `NEXUS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY` | Object storage | Keys |
 | `NEXUS_JWT_PRIVATE_KEY` | Signs access tokens (Ed25519): 64 hex digits, for example from `openssl rand -hex 32` | Yes |

@@ -229,4 +229,4 @@ async def test_every_endpoint_needs_a_login_unless_it_is_public(make_app: AppFac
                         check_problem(response, 401, "NOT_AUTHENTICATED")
                         assert response.headers["WWW-Authenticate"] == "Bearer"
                         checked += 1
-    assert checked == 4 * 37
+    assert checked == 4 * 38

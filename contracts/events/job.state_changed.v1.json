@@ -58,6 +58,19 @@
         }
       ],
       "title": "Attempt No"
+    },
+    "team_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Team Id"
     }
   },
   "required": [

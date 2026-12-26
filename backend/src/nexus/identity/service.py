@@ -165,7 +165,20 @@ class Identity:
 
     # ---- with a token
     async def authenticate(self, token: str) -> Principal:
-        claims = self._tokens.read(token)
+        return await self._present(self._tokens.read(token))
+
+    async def again(self, caller: Principal) -> Principal:
+        """The same person now, for a connection that stays open. Refused if the session or role has ended."""
+        chosen = caller.org_id if caller.is_super_admin and not caller.assignments else None
+        claims = Claims(caller.user_id, caller.session, None if chosen else caller.org_id)
+        found = await self._present(claims)
+        if chosen is None:
+            return found
+        if not found.is_super_admin:
+            raise NotAuthenticated("Only a Super Admin may choose an organization")
+        return replace(found, org_id=chosen, assignments=())
+
+    async def _present(self, claims: Claims) -> Principal:
         actor = Actor("USER", str(claims.user_id), claims.org_id, claims.user_id)
         async with self._api(actor) as tx:
             found = await repository.caller(tx, claims.user_id, claims.session_id, claims.org_id)

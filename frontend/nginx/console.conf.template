@@ -42,6 +42,23 @@ server {
     proxy_hide_header Server;
   }
 
+  # Live updates. Both sides say something every 20 seconds, so a minute of silence is a dead connection.
+  location = /api/v1/ws {
+    # An error line has the whole address with its ticket. The access log has the status without it.
+    error_log /dev/null emerg;
+    proxy_pass http://api;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 60s;
+    proxy_next_upstream off;
+    proxy_hide_header Server;
+  }
+
   # The name of these files changes with their content.
   location /assets/ {
     add_header Cache-Control "public, max-age=31536000, immutable";

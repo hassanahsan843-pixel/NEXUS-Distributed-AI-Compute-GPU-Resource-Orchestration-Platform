@@ -29,7 +29,7 @@ REQUIRED: dict[str, tuple[str, ...]] = {
         "agent_ca_key_file",
     ),
     "scheduler": ("database_direct_url",),
-    "worker": ("database_direct_url",),
+    "worker": ("database_direct_url", "redis_url"),
     "migrate": ("database_owner_url",),
 }
 WEAK_PASSWORDS = {"", "nexus", "postgres", "password", "changeme", "change-me", "secret", "admin"}

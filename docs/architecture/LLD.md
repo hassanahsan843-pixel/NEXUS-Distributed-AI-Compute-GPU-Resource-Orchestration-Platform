@@ -42,7 +42,7 @@ Allocation (`allocation/` in the blueprint) lives in `backend/.../scheduler`, be
 
 Each module has `router.py` (HTTP only), `service.py` (use cases, the public interface), `domain.py` (rules, no I/O), `repository.py` (SQL) and `schemas.py`. A module may import another module's `service` and nothing else. `import-linter` checks this in CI.
 
-The gateway checks every request under `/api/v1` before an endpoint runs: token and session, rate limit, temporary password. An endpoint is open only if it is listed in `PUBLIC` in `gateway/api.py`, so a new one is protected by default. Routers get the caller as `Caller` from `platform/http.py`.
+The gateway checks every request under `/api/v1` before an endpoint runs: token and session, rate limit, temporary password. An endpoint is open only if it is listed in `PUBLIC` in `gateway/api.py`, so a new one is protected by default. Routers get the caller as `Caller` from `platform/http.py`. The WebSocket is the one exception, because a browser cannot send a token with it: `gateway/live.py` checks a ticket, and then the session and every topic, itself. A foreign website cannot use it, because it cannot get a ticket.
 
 The api has a second database role, `nexus_system`, with its own connections. Three modules get it: identity, because login has to find a user before the organization is known, and organization, for Super Admins, for changing an organization and for accepting an invitation, where the caller is not a member yet, and resource, for node pools and for agents, which belong to no organization. Each of these uses checks the caller itself.
 

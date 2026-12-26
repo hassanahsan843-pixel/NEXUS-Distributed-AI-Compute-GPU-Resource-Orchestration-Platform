@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from nexus.platform.events import CHANNEL, Envelope
+from nexus.platform.live import Hint
 from nexus.platform.logging import log_context
 from nexus.platform.uow import Actor, Transaction, UnitOfWork
 
@@ -35,10 +36,16 @@ class Consumer:
 
 
 class Relay:
-    def __init__(self, engine: AsyncEngine, consumers: Sequence[Consumer]) -> None:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        consumers: Sequence[Consumer],
+        announce: Callable[[Hint], Awaitable[None]] | None = None,
+    ) -> None:
         if len({c.name for c in consumers}) != len(consumers):
             raise ValueError("two consumers have the same name")
         self._engine, self._uow, self._consumers = engine, UnitOfWork(engine), tuple(consumers)
+        self._announce = announce
         self._not_before: dict[UUID, float] = {}
         self._listening: AsyncConnection | None = None
 
@@ -94,6 +101,9 @@ class Relay:
 
     async def _deliver(self, row: RowMapping) -> bool:
         id_, attempts = row["id"], row["attempts"] + 1
+        hint = Hint.of(row["type"], row["partition_key"], row["org_id"], row["payload"])
+        if self._announce and hint and attempts == 1:  # the change is there, whatever the consumers do
+            await self._announce(hint)
         failed: list[tuple[Consumer, Exception]] = []
         with log_context(trace_id=row["trace_id"], org_id=row["org_id"] and str(row["org_id"])):
             for consumer in self._consumers:

@@ -59,6 +59,8 @@ Order is guaranteed only within a key. The local setup uses one broker with repl
 
 **Until generation 3** the relay in the worker process calls the consumers directly, with the same rules: it marks an event after all consumers have handled it. If one fails, only later events with the same key wait.
 
+**Live updates.** At its first attempt with an event about a job, node or GPU, the relay also publishes a hint in Redis: entity, ID, version, organization and team, no content. Each api process passes it on to the clients that may know of it. Hints are not stored, and one can get lost. So an api process that loses Redis closes its live connections, and the clients read everything again.
+
 **Consuming.** In one transaction: insert into `processed_events`; if the row exists, skip; apply the effect; commit. Then commit the Kafka offset. For effects outside the database, such as email, the event ID is used as the idempotency key.
 
 **Failure.** A temporary error is retried in place, 5 times over about 30 seconds. A permanent error, or one that lasts longer, sends the event to the dead-letter topic and to `dead_letter_events`, and the partition moves on. Admins can replay it. Replay is safe because consumers remove duplicates.

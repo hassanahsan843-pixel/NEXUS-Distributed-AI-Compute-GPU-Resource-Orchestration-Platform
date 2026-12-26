@@ -196,12 +196,39 @@ Rules 3 and 5 are not active yet (generations 3 and 2). `execution.secrets` (gen
 
 ## 7. WebSocket
 
-`GET /api/v1/ws?ticket=<ticket>`. The ticket is used instead of a token so that no lasting credential appears in a URL.
+`POST /ws-tickets` gives a ticket to a person who is logged in; an API key gets none. It is valid once and for 30 seconds. `GET /api/v1/ws?ticket=<ticket>` opens the connection. The ticket is used instead of a token so that no lasting credential appears in a URL. It carries the organization of the request, also one that a Super Admin chose with `X-Org-Id`. Without a valid ticket the answer is 403. If live updates are not available, `POST /ws-tickets` answers 503 or the connection is refused; the client then asks the API at intervals.
 
 ```json
 { "op": "subscribe", "topics": ["job:0197f0c1-...", "cluster"] }
 { "topic": "job:0197f0c1-...", "type": "changed", "entity": "job", "id": "0197f0c1-...", "version": 7 }
 { "topic": "run:0197f0d3-...", "type": "metrics", "points": [{ "name": "loss", "step": 1200, "value": 0.412 }] }
+{ "type": "subscribed", "topics": ["cluster"] }
+{ "type": "refused", "topic": "job:0197f0c1-...", "code": "NOT_FOUND" }
+{ "type": "alive" }
 ```
 
-Topics: `cluster`, `node:{id}`, `job:{id}`, `queue:{id}`, `run:{id}`, `logs:{job_id}`, `incidents`. Permission is checked when subscribing and again every 60 seconds. A slow client is disconnected when 1,000 messages wait for it; it then reconnects and refetches.
+`unsubscribe` works like `subscribe` and has no answer. After `subscribed`, no change is left out, so the client reads the present state from the API after this message and not before. Several changes of the same thing can arrive as one message, with the newest version.
+
+| Topic | Tells about | Gen |
+|---|---|---|
+| `jobs` | Each job that the caller may read | 1 |
+| `job:{id}` | One job | 1 |
+| `cluster` | Any node or GPU. Without its ID, because the node can belong to another organization | 1 |
+| `node:{id}` | One node and its GPUs | 1 |
+| `run:{id}` | Metric points of a training run | 4 |
+| `logs:{job_id}` | New lines of a log | 3 |
+| `incidents` | Incidents | 5 |
+
+Load, memory and heartbeats of nodes change all the time and give no message.
+
+Permission is checked when subscribing and again every 60 seconds. A topic that is no longer allowed ends with `refused`. When the session or the membership has ended, the connection closes with code 4401.
+
+| Limit | Value |
+|---|---|
+| Size of a message to the server | 16 KiB |
+| Messages to the server | 120 per minute and person |
+| Topics of a connection | 100 |
+| Connections of a person | 30 per api process |
+| Messages that wait for a slow client | 1,000, then the connection closes with 1013; the client reconnects and refetches |
+
+The server sends `alive` after 20 seconds without another message. A client that hears nothing for 45 seconds should connect again, with a growing time between attempts.

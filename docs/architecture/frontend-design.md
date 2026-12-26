@@ -72,10 +72,11 @@ The form and YAML editor show the same data. Validation runs on the server throu
 ## 4. Live updates
 
 1. The client opens one WebSocket with a ticket that is valid once, for 30 seconds.
-2. It subscribes to topics such as `job:{id}` or `cluster`. The server checks permission for each.
-3. Messages are hints with an entity and version. The client then refreshes the query. Metric points are the exception and are added directly.
-4. After a reconnect, the client refetches active queries. No message history is needed, so none can be missed.
-5. If the socket is down for 10 s, the client polls every 10 s and shows "Live updates paused".
+2. It subscribes to `jobs` and `cluster`. Together they cover every page of generation 1, so the subscription stays the same from page to page. The server checks the permission for each.
+3. Messages are hints with an entity and version. The client then refreshes the query. Only queries on the screen are asked at once, at most every 2 seconds, and in a hidden tab not before somebody looks at it. Metric points are the exception and are added directly.
+4. After each connection, also the first, the client refetches active queries once the server has confirmed the subscription. No message history is needed, so none can be missed.
+5. If the socket is down for 10 s, the client polls every 10 s and shows "Live updates paused". It tries again after 1 second, then after a longer time up to 30 seconds, with a part of chance so that not all come at once after a restart. Silence for 45 s counts as a loss.
+6. Load, memory and the age of heartbeats change without an event. Pages with nodes ask for them every 10 s in any case.
 
 ## 5. Rules for display
 
