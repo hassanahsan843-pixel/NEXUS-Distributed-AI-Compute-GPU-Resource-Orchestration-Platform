@@ -1,12 +1,15 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { jobsQuery, type Job } from "../api/queries";
-import { ago, count, words } from "../format";
-import { Button, Select } from "../ui/controls";
+import { count, words } from "../format";
+import { Button, ButtonLink, Select } from "../ui/controls";
 import { useClearFilters, useFilter, useNow } from "../ui/hooks";
-import { Failure, Loading, Notice, Outdated, Page } from "../ui/page";
+import { useMe } from "../ui/me";
+import { Failure, Loading, Moment, Notice, Outdated, Page } from "../ui/page";
 import { Simulated, StateLabel } from "../ui/state";
+import { Table } from "../ui/table";
 
-const STATES = [
+export const JOB_STATES = [
   "SUBMITTED",
   "VALIDATING",
   "QUEUED",
@@ -20,7 +23,7 @@ const STATES = [
   "FAILED",
   "CANCELLED",
 ] as const satisfies readonly Job["state"][];
-const TYPES = [
+export const TYPES = [
   "TRAINING",
   "DISTRIBUTED_TRAINING",
   "FINE_TUNING",
@@ -43,7 +46,8 @@ export function gpusOf({ resources, distributed }: Job["spec"]): string {
 }
 
 export function Jobs() {
-  const [state, setState] = useFilter("state", STATES);
+  const me = useMe();
+  const [state, setState] = useFilter("state", JOB_STATES);
   const [type, setType] = useFilter("type", TYPES);
   const query = useInfiniteQuery(jobsQuery({ ...(state && { state }), ...(type && { type }) }));
   const now = useNow();
@@ -62,7 +66,7 @@ export function Jobs() {
             label="State"
             value={state ?? ""}
             onChange={setState}
-            options={[["", "All"], ...STATES.map((x) => [x, words(x)] as const)]}
+            options={[["", "All"], ...JOB_STATES.map((x) => [x, words(x)] as const)]}
           />
           <Select
             label="Type"
@@ -70,6 +74,11 @@ export function Jobs() {
             onChange={setType}
             options={[["", "All"], ...TYPES.map((x) => [x, words(x)] as const)]}
           />
+          {me.permissions.includes("job:create") && (
+            <ButtonLink to="/jobs/new" kind="primary">
+              Submit a job
+            </ButtonLink>
+          )}
         </>
       }
     >
@@ -87,37 +96,23 @@ export function Jobs() {
         </Notice>
       )}
       {jobs.length > 0 && (
-        <div
-          // The table can be wider than the window. With the focus it scrolls by keyboard.
-          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-          tabIndex={0}
-          className="border-line bg-panel overflow-x-auto rounded-md border"
-          role="region"
-          aria-label="Jobs"
+        <Table
+          label="Jobs"
+          wide="min-w-[56rem]"
+          columns={[
+            "State",
+            "Job",
+            "Reason",
+            "Type",
+            "Priority",
+            { text: "GPUs", end: true },
+            { text: "Submitted", end: true },
+          ]}
         >
-          <table className="w-full min-w-[56rem] border-collapse text-left">
-            <thead className="text-soft text-sm">
-              <tr className="[&>th]:border-line [&>th]:border-b [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
-                <th scope="col">State</th>
-                <th scope="col">Job</th>
-                <th scope="col">Reason</th>
-                <th scope="col">Type</th>
-                <th scope="col">Priority</th>
-                <th scope="col" className="text-right">
-                  GPUs
-                </th>
-                <th scope="col" className="text-right">
-                  Submitted
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {jobs.map((job) => (
-                <Row key={job.id} job={job} now={now} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+          {jobs.map((job) => (
+            <Row key={job.id} job={job} now={now} />
+          ))}
+        </Table>
       )}
       {query.hasNextPage && (
         <div>
@@ -132,21 +127,22 @@ export function Jobs() {
 
 function Row({ job, now }: { job: Job; now: number }) {
   return (
-    <tr className="[&>*]:border-line [&>*]:px-3 [&>*]:py-1.5 [&>*]:align-top [&:not(:last-child)>*]:border-b">
+    <tr>
       <td>
         <StateLabel state={job.state} />
       </td>
-      <th scope="row" className="max-w-72 font-medium break-words">
-        {job.name} {job.simulated && <Simulated />}
+      <th scope="row" className="max-w-72 break-words">
+        <Link to={`/jobs/${job.id}`} className="hover:underline">
+          {job.name}
+        </Link>{" "}
+        {job.simulated && <Simulated />}
       </th>
       <td className="max-w-96">{reasonOf(job)}</td>
       <td className="whitespace-nowrap">{words(job.type)}</td>
       <td>{words(job.spec.scheduling?.priority ?? "NORMAL")}</td>
       <td className="text-right whitespace-nowrap">{gpusOf(job.spec)}</td>
       <td className="text-right whitespace-nowrap">
-        <time dateTime={job.submitted_at} title={new Date(job.submitted_at).toLocaleString("en")}>
-          {ago(job.submitted_at, now)}
-        </time>
+        <Moment time={job.submitted_at} now={now} />
       </td>
     </tr>
   );

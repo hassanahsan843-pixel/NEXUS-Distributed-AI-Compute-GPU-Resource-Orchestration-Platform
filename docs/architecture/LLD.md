@@ -14,7 +14,8 @@ nexus/
 │   │   ├── identity/  organization/  resource/  job/  queue/
 │   │   ├── scheduler/      live adapter around nexus_sched
 │   │   ├── execution/  training/  checkpoint/  recovery/
-│   │   ├── autoscaler/  intelligence/  monitoring/  billing/
+│   │   ├── autoscaler/  intelligence/  billing/
+│   │   ├── monitoring/     reads the modules below it for one picture of the cluster (GET /metrics/cluster)
 │   │   ├── platform/       database, migrations (Alembic, in SQL), outbox, events, storage, config, telemetry
 │   │   └── main_api.py  main_scheduler.py  main_worker.py  main_migrate.py  main_admin.py  main_ca.py
 │   └── tests/              unit tests; tests/database needs PostgreSQL

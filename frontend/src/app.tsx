@@ -1,13 +1,22 @@
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { createBrowserRouter, Navigate, Outlet, RouterProvider, useRouteError } from "react-router";
+import { createBrowserRouter, Outlet, RouterProvider, useLocation, useRouteError } from "react-router";
 import { createQueryClient, meQuery } from "./api/queries";
 import { session } from "./api/session";
 import { Gpus } from "./pages/gpus";
 import { Jobs } from "./pages/jobs";
+import { Join, Register } from "./pages/join";
 import { Login } from "./pages/login";
+import { NodeDetail } from "./pages/node";
+import { Nodes } from "./pages/nodes";
+import { Organizations } from "./pages/organizations";
+import { Overview } from "./pages/overview";
 import { NewPassword } from "./pages/password";
+import { Settings } from "./pages/settings";
+import { Users } from "./pages/users";
 import { Shell } from "./shell";
+import { Button } from "./ui/controls";
+import { MeContext } from "./ui/me";
 import { Failure, Loading, Notice } from "./ui/page";
 
 const useStatus = () => useSyncExternalStore(session.subscribe, () => session.status);
@@ -29,11 +38,20 @@ function Gate() {
         />
       </Alone>
     );
-  if (status === "out") return <Login />;
+  if (status === "out") return <Outside />;
   return <Inside />;
 }
 
+/** An account is created only with an invitation: without one, there would be nothing to see. */
+function Outside() {
+  const invited = useLocation().pathname === "/join";
+  const [creates, setCreates] = useState(false);
+  if (invited && creates) return <Register toLogin={() => setCreates(false)} />;
+  return <Login>{invited && <Button onClick={() => setCreates(true)}>I have no account yet</Button>}</Login>;
+}
+
 function Inside() {
+  const { pathname } = useLocation();
   const me = useQuery(meQuery());
   // From now on this tab stays in its organization, whatever another tab chooses.
   const organization = me.data?.org_id;
@@ -48,10 +66,22 @@ function Inside() {
       </Alone>
     );
   if (me.data.user.status === "PENDING") return <NewPassword email={me.data.user.email} />;
+  const { user, organizations } = me.data;
+  const nowhere = !user.is_super_admin && organizations.length === 0;
   return (
-    <Shell me={me.data}>
-      <Outlet />
-    </Shell>
+    <MeContext value={me.data}>
+      <Shell me={me.data}>
+        {nowhere && !["/join", "/settings"].includes(pathname) ? (
+          <div className="p-6">
+            <Notice title="You belong to no organization yet">
+              Ask an administrator for an invitation to {user.email}, and open its link.
+            </Notice>
+          </div>
+        ) : (
+          <Outlet />
+        )}
+      </Shell>
+    </MeContext>
   );
 }
 
@@ -82,10 +112,24 @@ const routes = [
   {
     element: <Gate />,
     errorElement: <Broken />,
+    hydrateFallbackElement: (
+      <Alone>
+        <Loading what="page" />
+      </Alone>
+    ),
     children: [
-      { index: true, element: <Navigate to="/gpus" replace /> }, // the Overview follows in G1-T15
+      { index: true, element: <Overview /> },
       { path: "gpus", element: <Gpus /> },
+      { path: "nodes", element: <Nodes /> },
+      { path: "nodes/:id", element: <NodeDetail /> },
       { path: "jobs", element: <Jobs /> },
+      // These two need a YAML library, which the first page should not wait for.
+      { path: "jobs/new", lazy: async () => ({ Component: (await import("./pages/newjob")).NewJob }) },
+      { path: "jobs/:id", lazy: async () => ({ Component: (await import("./pages/job")).JobDetail }) },
+      { path: "organizations", element: <Organizations /> },
+      { path: "users", element: <Users /> },
+      { path: "settings", element: <Settings /> },
+      { path: "join", element: <Join /> },
       { path: "*", element: <NotFound /> },
     ],
   },

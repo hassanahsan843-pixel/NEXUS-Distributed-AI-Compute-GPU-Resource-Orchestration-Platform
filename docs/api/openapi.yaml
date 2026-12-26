@@ -3728,6 +3728,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ClusterMetrics'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -6707,25 +6709,36 @@ components:
       properties:
         nodes_by_state:
           type: object
-          additionalProperties: true
+          additionalProperties:
+            type: integer
+          description: Without REMOVED ones. A state without a node is missing
         cpu_millis:
           $ref: '#/components/schemas/Capacity'
         memory_bytes:
           $ref: '#/components/schemas/Capacity'
         gpus:
           $ref: '#/components/schemas/Capacity'
+          description: allocatable counts healthy GPUs of READY nodes that are not cordoned
+        gpus_measured:
+          type: integer
+          description: GPUs that report their utilization. Those of LOST nodes do not count
         gpu_utilization_pct:
           type: number
+          description: Mean of the GPUs that report it. Missing if none does
         gpu_memory_used_bytes:
           type: integer
           format: int64
         jobs_by_state:
           type: object
-          additionalProperties: true
-        fragmentation:
-          type: number
+          additionalProperties:
+            type: integer
+          description: Jobs the caller may read. Finished ones only of the last 24 hours. A state without a job is missing
         simulated_share:
           type: number
+          description: Part of the nodes that is simulated, from 0 to 1
+        fragmentation:
+          type: number
+          description: From generation 6
         as_of:
           type: string
           format: date-time
@@ -6734,6 +6747,7 @@ components:
       - cpu_millis
       - memory_bytes
       - gpus
+      - gpus_measured
       - jobs_by_state
       - simulated_share
       - as_of

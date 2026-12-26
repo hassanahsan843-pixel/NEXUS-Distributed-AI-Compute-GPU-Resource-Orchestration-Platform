@@ -29,7 +29,11 @@ export function serve(answers: Record<string, Answer | Answer[] | ((call: Call) 
     const call = {
       path: url.pathname.replace("/api/v1", "") + url.search,
       method: request.method,
-      body: text ? (JSON.parse(text) as unknown) : undefined,
+      body: request.headers.get("content-type")?.includes("yaml")
+        ? text
+        : text
+          ? (JSON.parse(text) as unknown)
+          : undefined,
       headers: request.headers,
     };
     calls.push(call);

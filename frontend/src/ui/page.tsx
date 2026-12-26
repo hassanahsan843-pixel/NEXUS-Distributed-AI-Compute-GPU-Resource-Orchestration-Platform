@@ -1,16 +1,26 @@
+import { ArrowLeft } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
+import { Link } from "react-router";
 import { ApiError } from "../api/problem";
+import { ago } from "../format";
 import { Button } from "./controls";
 
-type PageProps = { title: string; summary?: ReactNode; tools?: ReactNode; children: ReactNode };
+type PageProps = {
+  title: string;
+  back?: ReactNode;
+  summary?: ReactNode;
+  tools?: ReactNode;
+  children: ReactNode;
+};
 
-export function Page({ title, summary, tools, children }: PageProps) {
+export function Page({ title, back, summary, tools, children }: PageProps) {
   useTitle(title);
   return (
     <div className="grid gap-4 p-4 lg:px-6 lg:py-5">
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold">{title}</h1>
+          {back}
+          <h1 className="text-lg font-semibold break-words">{title}</h1>
           {summary && <div className="text-soft">{summary}</div>}
         </div>
         {tools && <div className="flex flex-wrap items-center gap-3">{tools}</div>}
@@ -20,10 +30,27 @@ export function Page({ title, summary, tools, children }: PageProps) {
   );
 }
 
+/** To the list that a detail belongs to. */
+export const Back = ({ to, text }: { to: string; text: string }) => (
+  <Link to={to} className="text-soft inline-flex items-center gap-1 text-sm hover:underline">
+    <ArrowLeft aria-hidden size={13} />
+    {text}
+  </Link>
+);
+
 export function useTitle(title: string) {
   useEffect(() => {
     document.title = `${title} · NEXUS`;
   }, [title]);
+}
+
+/** How long ago, with the exact time for the pointer. */
+export function Moment({ time, now }: { time: string; now: number }) {
+  return (
+    <time dateTime={time} title={new Date(time).toLocaleString("en")}>
+      {ago(time, now)}
+    </time>
+  );
 }
 
 /** What stands in the place of data. */

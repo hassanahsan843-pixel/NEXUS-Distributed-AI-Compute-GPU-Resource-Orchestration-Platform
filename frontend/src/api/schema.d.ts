@@ -2744,20 +2744,28 @@ export interface components {
             created_at: string;
         };
         ClusterMetrics: {
+            /** @description Without REMOVED ones. A state without a node is missing */
             nodes_by_state: {
-                [key: string]: unknown;
+                [key: string]: number;
             };
             cpu_millis: components["schemas"]["Capacity"];
             memory_bytes: components["schemas"]["Capacity"];
+            /** @description allocatable counts healthy GPUs of READY nodes that are not cordoned */
             gpus: components["schemas"]["Capacity"];
+            /** @description GPUs that report their utilization. Those of LOST nodes do not count */
+            gpus_measured: number;
+            /** @description Mean of the GPUs that report it. Missing if none does */
             gpu_utilization_pct?: number;
             /** Format: int64 */
             gpu_memory_used_bytes?: number;
+            /** @description Jobs the caller may read. Finished ones only of the last 24 hours. A state without a job is missing */
             jobs_by_state: {
-                [key: string]: unknown;
+                [key: string]: number;
             };
-            fragmentation?: number;
+            /** @description Part of the nodes that is simulated, from 0 to 1 */
             simulated_share: number;
+            /** @description From generation 6 */
+            fragmentation?: number;
             /** Format: date-time */
             as_of: string;
         };
@@ -6187,6 +6195,7 @@ export interface operations {
                     "application/json": components["schemas"]["ClusterMetrics"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];

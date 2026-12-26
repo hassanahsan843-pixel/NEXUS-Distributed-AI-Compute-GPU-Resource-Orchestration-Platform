@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, ListChecks, LogOut } from "lucide-react";
+import { Building2, Cpu, LayoutDashboard, ListChecks, LogOut, Server, Settings, Users } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { NavLink } from "react-router";
 import { organizationsQuery, type Me } from "./api/queries";
@@ -7,9 +7,15 @@ import { session } from "./api/session";
 import { chooseTheme, themeOf, type Theme } from "./theme";
 import { Alert, Button, Select } from "./ui/controls";
 
+/** With `needs`, only for people who can do something there. The server decides about the data. */
 const PAGES = [
+  { to: "/", text: "Overview", Icon: LayoutDashboard },
   { to: "/gpus", text: "GPU Explorer", Icon: Cpu },
+  { to: "/nodes", text: "Nodes", Icon: Server },
   { to: "/jobs", text: "Jobs", Icon: ListChecks },
+  { to: "/organizations", text: "Organizations", Icon: Building2, needs: "team:update" },
+  { to: "/users", text: "Users", Icon: Users, needs: "member:manage" },
+  { to: "/settings", text: "Settings", Icon: Settings },
 ];
 
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
@@ -31,11 +37,12 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
         <p className="px-2 font-semibold tracking-[0.14em] lg:pt-1">NEXUS</p>
         <Organization me={me} />
         <nav aria-label="Pages">
-          <ul className="flex gap-1 lg:grid">
-            {PAGES.map(({ to, text, Icon }) => (
+          <ul className="flex flex-wrap gap-1 lg:grid">
+            {PAGES.filter((x) => !x.needs || me.permissions.includes(x.needs)).map(({ to, text, Icon }) => (
               <li key={to}>
                 <NavLink
                   to={to}
+                  end={to === "/"}
                   className="hover:bg-sunken aria-[current=page]:bg-sunken flex h-8 items-center gap-2 rounded-sm px-2 aria-[current=page]:font-semibold"
                 >
                   <Icon aria-hidden size={16} />

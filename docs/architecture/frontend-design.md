@@ -4,7 +4,9 @@ The console is a tool for people operating expensive hardware. It should let the
 
 ## 1. Stack and structure
 
-React, TypeScript (strict), Vite, Tailwind CSS, TanStack Query (server state), React Router, Recharts (charts), React Flow (topology and lineage), Zod (forms). The last three join with the first page that needs them. API types are generated from [openapi.yaml](../api/openapi.yaml), so a contract change that breaks the console fails the build.
+React, TypeScript (strict), Vite, Tailwind CSS, TanStack Query (server state), React Router, Recharts (charts), React Flow (topology and lineage). The last two join with the first page that needs them. API types are generated from [openapi.yaml](../api/openapi.yaml), so a contract change that breaks the console fails the build.
+
+Two parts of the first plan were dropped in G1-T15. **Zod**: the server checks a job through `POST /jobs/validate`, and a second set of rules in the console would sooner or later say something else. **A code editor for YAML**: the usual ones add styles while they run, which the content security policy forbids; a plain text field with the check of the server beside it does the work.
 
 Server data lives only in TanStack Query. Filters and tabs live in the URL, so any view can be shared. There is no global store.
 
@@ -45,6 +47,10 @@ frontend/
 | 16 | Logs | `/logs` | Search by job, node, level, time; live tail; audit log tab | Export | Tenant-limited | 3 |
 | 17 | Settings | `/settings` | Profile, sessions, API keys, secrets, platform settings | Edit | Per section | 1 |
 
+**Built in generation 1:** pages 1 to 4, 13, 14 and 17. A page shows an action only when the API has it, and only to people who may use it; the server decides in any case. So these follow with their API: cordon, drain and removal of nodes (G3), cancel, retry and suspend of jobs (G2, G3), attempts, logs and metrics (G3, G5), quotas (G2-T06), incidents (G5), secrets (G3).
+
+**Joining.** An invitation is a link, `/join#<token>`. The part behind `#` is never sent to a server, so the token gets into no log. The page asks before it accepts. Somebody without an account can create one there, and only there.
+
 The twelve operational dashboards of blueprint 10.3 are Grafana dashboards for operators. Console pages show the same data in the context of a tenant.
 
 ## 3. Key screens
@@ -58,6 +64,8 @@ The top line states the job's state **and its reason in plain words**: "Waiting:
 A table with one row per node: refused nodes with the failed constraint, and eligible nodes with each score term. The chosen node is marked. This is the central screen of Demo 1.
 
 ### Job submission
+
+The YAML text is the only place where the specification is kept. The form reads its fields from it and changes single fields in it. So both views always agree, and what the form does not know, also a comment, stays. If the text cannot be read, the form says so and changes nothing. A second try after a lost answer sends the same `Idempotency-Key`, so there is only one job.
 
 The form and YAML editor show the same data. Validation runs on the server through `POST /jobs/validate`. The panel on the side shows whether the job fits now, fits only an empty cluster, or never fits, together with remaining quota and, from generation 7, the memory recommendation.
 
@@ -77,6 +85,8 @@ The form and YAML editor show the same data. Validation runs on the server throu
 - **Capacity, allocated and utilized** always appear as three separate values.
 - **State is never shown by colour alone**: each has an icon and a word.
 - **Destructive actions** state their effect ("Stops 4 containers. Last checkpoint: step 12,000, 3 minutes ago.") before confirmation.
+- **What is shown once** (invitation, API key, bootstrap token) says so, and leaves the page with its dialog.
+- **A dialog** holds the focus, closes with Escape, and gives the focus back to the button that opened it.
 - Each view has designed loading, empty, error and no-permission states.
 
 ## 6. Visual direction
@@ -96,4 +106,4 @@ Settled with the first three screens (login, GPU Explorer, Jobs) in G1-T14. The 
 
 ## 7. Quality
 
-Targets: WCAG 2.2 AA; initial load under 250 KB compressed JavaScript; tables of more than 200 rows are virtualized; usable from 1280 px, readable from 768 px. The build fails above the limit; the first three screens need 120 KB. Tests: Vitest for components, Playwright for flows, axe for accessibility.
+Targets: WCAG 2.2 AA; initial load under 250 KB compressed JavaScript; tables of more than 200 rows are virtualized; usable from 1280 px, readable from 768 px. The build fails above the limit; the pages of generation 1 need 130 KB; the YAML library loads only with the pages that use it. Virtual tables are not built yet: the reference cluster has 20 nodes, and jobs load 50 at a time. Tests: Vitest for components, Playwright for flows, axe for accessibility.

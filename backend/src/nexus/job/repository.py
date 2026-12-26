@@ -43,6 +43,12 @@ _LIST = text(
     " AND (CAST(:start AS timestamptz) IS NULL OR submitted_at >= :start)"
     " AND (CAST(:end AS timestamptz) IS NULL OR submitted_at < :end) ORDER BY id DESC LIMIT :limit"
 ).columns(spec=JSONB, state_detail=JSONB)
+# Finished jobs only of the last day: there are more and more of them.
+_BY_STATE = text(
+    "SELECT state::text AS state, count(*) AS jobs FROM nexus.jobs WHERE org_id = :org"
+    " AND (:everywhere OR team_id = ANY(CAST(:teams AS uuid[])))"
+    " AND (finished_at IS NULL OR finished_at > now() - interval '1 day') GROUP BY state ORDER BY state"
+)
 # The order in which the scheduler begins (jobs_queue_ix).
 _AHEAD = text(
     "SELECT count(*) FROM nexus.jobs o JOIN nexus.jobs j ON j.id = :id AND o.queue_id = j.queue_id"
@@ -99,6 +105,11 @@ async def jobs(
     seen = {"everywhere": teams is None, "teams": list(teams or ())}
     values = row | dict(by) | seen | {"org": org, "limit": limit, "before": before}
     return (await tx.connection.execute(_LIST, values)).all()
+
+
+async def by_state(tx: Transaction, org: UUID, teams: Collection[UUID] | None) -> dict[str, int]:
+    row = {"org": org, "everywhere": teams is None, "teams": list(teams or ())}
+    return {found.state: found.jobs for found in await tx.connection.execute(_BY_STATE, row)}
 
 
 async def ahead(tx: Transaction, org: UUID, id_: UUID) -> int:

@@ -27,6 +27,7 @@ export const createQueryClient = () =>
 
 /** Data of one organization is never shown in another. */
 const inside = () => session.choice?.id ?? "none";
+const page = (cursor: string | null | undefined) => ({ limit: 200, ...(cursor && { cursor }) });
 
 export const meQuery = () =>
   queryOptions({
@@ -39,11 +40,7 @@ export const organizationsQuery = () =>
   queryOptions({
     queryKey: ["organizations"],
     queryFn: ({ signal }) =>
-      allPages((cursor) =>
-        dataOf(
-          api.GET("/organizations", { signal, params: { query: { limit: 200, ...(cursor && { cursor }) } } }),
-        ),
-      ),
+      allPages((cursor) => dataOf(api.GET("/organizations", { signal, params: { query: page(cursor) } }))),
     staleTime: 60_000,
   });
 
@@ -51,9 +48,7 @@ export const nodesQuery = () =>
   queryOptions({
     queryKey: [inside(), "nodes"],
     queryFn: ({ signal }) =>
-      allPages((cursor) =>
-        dataOf(api.GET("/nodes", { signal, params: { query: { limit: 200, ...(cursor && { cursor }) } } })),
-      ),
+      allPages((cursor) => dataOf(api.GET("/nodes", { signal, params: { query: page(cursor) } }))),
     refetchInterval: LIVE,
   });
 
@@ -72,3 +67,120 @@ export const jobsQuery = (filter: JobFilter) =>
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });
+
+export const clusterQuery = () =>
+  queryOptions({
+    queryKey: [inside(), "cluster"],
+    queryFn: ({ signal }) => dataOf(api.GET("/metrics/cluster", { signal })),
+    refetchInterval: LIVE,
+  });
+
+export const queuesQuery = () =>
+  queryOptions({
+    queryKey: [inside(), "queues"],
+    queryFn: ({ signal }) =>
+      allPages((cursor) => dataOf(api.GET("/queues", { signal, params: { query: page(cursor) } }))),
+    refetchInterval: LIVE,
+  });
+
+export const nodeQuery = (node_id: string) =>
+  queryOptions({
+    queryKey: [inside(), "nodes", node_id],
+    queryFn: ({ signal }) => dataOf(api.GET("/nodes/{node_id}", { signal, params: { path: { node_id } } })),
+    refetchInterval: LIVE,
+  });
+
+export const poolsQuery = () =>
+  queryOptions({
+    queryKey: [inside(), "pools"],
+    queryFn: ({ signal }) =>
+      allPages((cursor) => dataOf(api.GET("/node-pools", { signal, params: { query: page(cursor) } }))),
+    staleTime: 60_000,
+  });
+
+const FINAL: readonly Job["state"][] = ["COMPLETED", "FAILED", "CANCELLED"];
+
+export const jobQuery = (job_id: string) =>
+  queryOptions({
+    queryKey: [inside(), "job", job_id],
+    queryFn: ({ signal }) => dataOf(api.GET("/jobs/{job_id}", { signal, params: { path: { job_id } } })),
+    // Until the check is done, which takes a moment, the state changes quickly. After the end it never does.
+    refetchInterval: ({ state: { data } }) =>
+      data && FINAL.includes(data.state)
+        ? false
+        : data && ["SUBMITTED", "VALIDATING"].includes(data.state)
+          ? 1_500
+          : LIVE,
+  });
+
+/** `version` changes with the state of the job, and then there is something new in its history. */
+export const jobEventsQuery = (job_id: string, version: number) =>
+  queryOptions({
+    queryKey: [inside(), "job", job_id, "events", version],
+    queryFn: ({ signal }) =>
+      allPages((cursor) =>
+        dataOf(
+          api.GET("/jobs/{job_id}/events", { signal, params: { path: { job_id }, query: page(cursor) } }),
+        ),
+      ),
+    placeholderData: keepPreviousData,
+  });
+
+export const teamsQuery = () =>
+  queryOptions({
+    queryKey: [inside(), "teams"],
+    queryFn: ({ signal }) =>
+      allPages((cursor) => dataOf(api.GET("/teams", { signal, params: { query: page(cursor) } }))),
+    staleTime: 60_000,
+  });
+
+export const membersQuery = () =>
+  queryOptions({
+    queryKey: [inside(), "members"],
+    queryFn: ({ signal }) =>
+      allPages((cursor) => dataOf(api.GET("/members", { signal, params: { query: page(cursor) } }))),
+    staleTime: 60_000,
+  });
+
+export const invitationsQuery = () =>
+  queryOptions({
+    queryKey: [inside(), "invitations"],
+    queryFn: ({ signal }) =>
+      allPages((cursor) => dataOf(api.GET("/invitations", { signal, params: { query: page(cursor) } }))),
+  });
+
+export const sessionsQuery = () =>
+  queryOptions({
+    queryKey: ["sessions"],
+    queryFn: ({ signal }) =>
+      allPages((cursor) => dataOf(api.GET("/me/sessions", { signal, params: { query: page(cursor) } }))),
+  });
+
+export const apiKeysQuery = () =>
+  queryOptions({
+    queryKey: [inside(), "api-keys"],
+    queryFn: ({ signal }) =>
+      allPages((cursor) => dataOf(api.GET("/api-keys", { signal, params: { query: page(cursor) } }))),
+  });
+
+const yaml = (text: string) =>
+  ({
+    // The text goes as it is, so the server checks exactly what the person sees.
+    body: text as unknown as Schemas["JobSpec"],
+    bodySerializer: (body: unknown) => body as string,
+    headers: { "Content-Type": "application/yaml" },
+  }) as const;
+
+export const checkQuery = (text: string) =>
+  queryOptions({
+    queryKey: [inside(), "check", text],
+    queryFn: ({ signal }) => dataOf(api.POST("/jobs/validate", { signal, ...yaml(text) })),
+    placeholderData: keepPreviousData,
+    gcTime: 60_000,
+  });
+
+/** What a new job changes elsewhere, for whoever goes there next. */
+export const changedByJob = () => ["jobs", "queues", "cluster"].map((name) => [inside(), name]);
+
+export const submitJob = (text: string, key: string) =>
+  dataOf(api.POST("/jobs", { ...yaml(text), params: { header: { "Idempotency-Key": key } } }));
