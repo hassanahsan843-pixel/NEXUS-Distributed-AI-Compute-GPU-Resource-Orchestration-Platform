@@ -51,6 +51,12 @@ class ScopeMissing(NotPermitted):
     title = "The API key does not have this scope"
 
 
+class MalformedRequest(NexusError):
+    status = 400
+    code = "MALFORMED_REQUEST"
+    title = "The request cannot be read"
+
+
 class OrganizationRequired(NexusError):
     status = 400
     code = "ORGANIZATION_REQUIRED"

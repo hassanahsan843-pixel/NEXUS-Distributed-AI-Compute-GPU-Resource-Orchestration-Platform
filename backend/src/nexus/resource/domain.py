@@ -2,6 +2,7 @@
 
 import hashlib
 import secrets
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -84,3 +85,69 @@ def judge_silence(
         elif node.state in ("SUSPECT", "DRAINING") and silence[node.id] >= lost and node.id not in held:
             changes.append((node, "LOST"))
     return changes, held
+
+
+@dataclass(frozen=True, slots=True)
+class Need:
+    """What a job asks for, per node."""
+
+    nodes: int
+    cpu_millis: int
+    memory_bytes: int
+    gpus: int
+    gpu_models: frozenset[str] = frozenset()  # empty: any
+    gpu_memory_bytes: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Machine:
+    available: bool  # ready and not cordoned
+    cpu_millis: int
+    cpu_free: int
+    memory_bytes: int
+    memory_free: int
+    gpus: tuple[tuple[str, int, bool], ...]  # model, memory, free and healthy
+
+    def models(self, need: Need, *, now: bool) -> set[str]:
+        """The models of which it has enough suitable GPUs. All GPUs of a job are of one model."""
+        count = Counter(
+            model
+            for model, memory, free in self.gpus
+            if (free or not now)
+            and (not need.gpu_models or model in need.gpu_models)
+            and memory >= (need.gpu_memory_bytes or 0)
+        )
+        return {model for model, found in count.items() if found >= need.gpus}
+
+
+Fit = Literal["NOW", "LATER", "NEVER"]
+
+
+def judge_fit(need: Need, machines: Sequence[Machine]) -> tuple[Fit, list[tuple[str, str]]]:
+    """Whether the job could run, and for NEVER the fields that prevent it."""
+
+    def enough(found: Sequence[Machine], *, now: bool) -> bool:
+        if not need.gpus:
+            return len(found) >= need.nodes
+        count = Counter(model for m in found for model in m.models(need, now=now))
+        return any(nodes >= need.nodes for nodes in count.values())
+
+    free = [m for m in machines if m.available and m.cpu_free >= need.cpu_millis]
+    if enough([m for m in free if m.memory_free >= need.memory_bytes], now=True):
+        return "NOW", []
+    cpu = [m for m in machines if m.cpu_millis >= need.cpu_millis]
+    memory = [m for m in machines if m.memory_bytes >= need.memory_bytes]
+    if enough([m for m in cpu if m.memory_bytes >= need.memory_bytes], now=False):
+        return "LATER", []
+    if len(machines) < need.nodes:
+        field = "distributed.nodes" if need.nodes > 1 else "resources"
+        return "NEVER", [(field, f"The cluster has {len(machines)} nodes")]
+    where = "No node is" if need.nodes == 1 else f"Fewer than {need.nodes} nodes are"
+    reasons = []
+    if len(cpu) < need.nodes:
+        reasons.append(("resources.cpu", f"{where} large enough"))
+    if len(memory) < need.nodes:
+        reasons.append(("resources.memory", f"{where} large enough"))
+    if need.gpus and not enough(machines, now=False):
+        reasons.append(("resources.gpu", f"{where} equipped with that many GPUs of one suitable model"))
+    return "NEVER", reasons or [("resources", f"{where} large enough for all of it together")]

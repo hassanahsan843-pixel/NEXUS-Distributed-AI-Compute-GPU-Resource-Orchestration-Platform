@@ -33,6 +33,7 @@ _TEAMS = text(
     "SELECT id, org_id, name, fair_share_weight, created_at FROM nexus.teams"
     " WHERE org_id = :org AND (CAST(:after AS uuid) IS NULL OR id > :after) ORDER BY id LIMIT :limit"
 )
+_TEAM_IDS = text("SELECT id FROM nexus.teams WHERE org_id = :org ORDER BY id")
 _TEAM = text("SELECT id FROM nexus.teams WHERE org_id = :org AND id = :id")
 _ADD_TEAM = text(
     "INSERT INTO nexus.teams (org_id, name, fair_share_weight) VALUES (:org, :name, :weight)"
@@ -223,3 +224,7 @@ async def audit_logs(
 ) -> Rows:
     row = {"org": org, "start": start, "end": end, "limit": limit, "after": after}
     return (await tx.connection.execute(_AUDIT, row)).all()
+
+
+async def team_ids(tx: Transaction, org: UUID) -> Sequence[UUID]:
+    return (await tx.connection.execute(_TEAM_IDS, {"org": org})).scalars().all()

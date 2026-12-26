@@ -15,13 +15,17 @@ from nexus.platform.uow import Actor, Transaction, UnitOfWork
 from nexus.resource import repository
 from nexus.resource.certificates import CertificateAuthority, Issued, Peer, request_key
 from nexus.resource.domain import (
+    Fit,
     GpuHealth,
     GpuHealthChanged,
+    Machine,
+    Need,
     NodeRegistered,
     NodeState,
     NodeStateChanged,
     Watched,
     hash_token,
+    judge_fit,
     judge_silence,
     new_token,
 )
@@ -37,6 +41,7 @@ from nexus.resource.schemas import (
     Registration,
 )
 
+__all__ = ["Fit", "Hardware", "Link", "Liveness", "Need", "Nodes", "Pools", "Stored", "fit_of"]
 log = logging.getLogger(__name__)
 INTERRUPTION = timedelta(seconds=10)  # of the rounds of Liveness, which should be a second apart
 
@@ -71,6 +76,15 @@ class Pools:
             made = await repository.add_token(tx, pool, hash_token(token), caller.user_id)
             tx.audit("node.create_bootstrap", "node_pool", pool, detail={"id": str(made.id)})
             return token, made
+
+
+async def fit_of(tx: Transaction, org: UUID, need: Need) -> tuple[Fit, list[tuple[str, str]]]:
+    rows = await repository.machines(tx, org)
+    machines = [
+        Machine(**{**row._mapping, "gpus": tuple((model, memory, free) for model, memory, free in row.gpus)})
+        for row in rows
+    ]
+    return judge_fit(need, machines)
 
 
 class Hardware:

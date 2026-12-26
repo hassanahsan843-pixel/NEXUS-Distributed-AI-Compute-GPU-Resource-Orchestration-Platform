@@ -181,6 +181,19 @@ Differences from the illustration in the blueprint: values are at the top level,
 9. `preemptible: true` needs `checkpointing: true`, or an explicit note that losing progress is accepted.
 10. `gpu_memory: auto` works from generation 7. Before that it is refused.
 
+Rules 3 and 5 are not active yet (generations 3 and 2). `execution.secrets` (generation 3) and `scheduling.affinity` (generation 6) are refused until they work, so that nobody relies on them. Data sets can be created from generation 4 on; until then a job that names one is refused. `preemptible` always needs `checkpointing`, because the specification has no field for the note in rule 9.
+
+### Details
+
+- A body is `application/json` or `application/yaml`, at most 128 KiB and 20 levels deep. YAML follows version 1.2: `no` is a text, not false. Anchors, aliases, tags and fields that are given twice are refused with 400.
+- Types are strict: `gpu: "2"` is an error. `cpu` is exact to a thousandth of a core and `memory` to a byte.
+- All problems are reported at once, up to 50. If all have the same code, it is also the code of the answer; otherwise that is `VALIDATION_FAILED`.
+- `team_id` can be left out if the caller may submit for only one team.
+- `queue: default` means the queue with this name or, if there is none, the oldest queue of the team.
+- `Idempotency-Key` is required. The same specification as JSON or YAML counts as the same request.
+- `POST /jobs/validate` answers 200 also for a specification with errors. `fit` is `NOW`, `LATER` (when nodes or GPUs become free or come back) or `NEVER`. `warnings` do not prevent a submission.
+- `reason` and `reason_text` say why a job is in its state. `queue_position` is given for one job while it is QUEUED, not in lists.
+
 ## 7. WebSocket
 
 `GET /api/v1/ws?ticket=<ticket>`. The ticket is used instead of a token so that no lasting credential appears in a URL.

@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "job_type": {
+      "enum": [
+        "TRAINING",
+        "FINE_TUNING",
+        "EVALUATION",
+        "INFERENCE",
+        "PREPROCESSING",
+        "DISTRIBUTED_TRAINING",
+        "BATCH"
+      ],
+      "title": "Job Type",
+      "type": "string"
+    },
+    "team_id": {
+      "format": "uuid",
+      "title": "Team Id",
+      "type": "string"
+    },
+    "queue_id": {
+      "format": "uuid",
+      "title": "Queue Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_type",
+    "team_id",
+    "queue_id"
+  ],
+  "title": "JobSubmitted",
+  "type": "object"
+}

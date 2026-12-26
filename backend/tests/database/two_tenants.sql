@@ -23,7 +23,8 @@ BEGIN
     INSERT INTO datasets (org_id, team_id, name) VALUES (o, t, 'd') RETURNING id INTO d;
     INSERT INTO dataset_versions (org_id, dataset_id, version, uri, size_bytes, sha256) VALUES (o, d, 1, 's3://x', 1, repeat('a', 64));
     INSERT INTO jobs (org_id, team_id, queue_id, submitted_by, name, type, spec, spec_hash, fingerprint, cpu_millis, mem_bytes)
-      VALUES (o, t, q, u, 'job', 'TRAINING', '{}', '', '', 1, 1) RETURNING id INTO j;
+      VALUES (o, t, q, u, 'job', 'TRAINING', '{"name": "job", "type": "TRAINING", "resources": {"cpu": 1, "memory": "1Gi"},
+        "execution": {"image": "x", "command": ["x"]}}', '', '', 1, 1) RETURNING id INTO j;
     INSERT INTO job_events (org_id, job_id, kind, actor) VALUES (o, j, 'x', s);
     INSERT INTO outbox_events (org_id, topic, partition_key, type, payload) VALUES (o, 't', 'k', 'x', '{}');
     INSERT INTO idempotency_keys (org_id, user_id, key, endpoint, request_hash) VALUES (o, u, '12345678', 'x', '');

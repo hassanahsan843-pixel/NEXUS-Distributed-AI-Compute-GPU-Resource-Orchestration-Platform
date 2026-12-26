@@ -23,16 +23,22 @@ class Limit:
     name: str
     per_minute: int
     alone: int | None = None  # per minute and process while Redis is away; default: the same
+    burst: int | None = None  # at most this many at once; default: a whole minute
+
+    def ahead(self, per_minute: int) -> float:
+        """How far requests may be paid in advance, in milliseconds."""
+        return 60_000 * min(self.burst or per_minute, per_minute) / per_minute
 
 
 # One number per caller: the time until which its requests are paid for. Each request adds one interval, and
-# the sum may reach one minute ahead. The clock is that of Redis, so all processes agree.
+# the sum may reach as far ahead as the burst allows, by default one minute. The clock is that of Redis, so
+# all processes agree.
 _SCRIPT = """
 local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
 local interval = tonumber(ARGV[1])
 local paid = math.max(tonumber(redis.call('GET', KEYS[1]) or '0'), now) + interval
-local wait = paid - 60000 - now
+local wait = paid - tonumber(ARGV[2]) - now
 if wait > 0 then return math.ceil(wait) end
 redis.call('SET', KEYS[1], math.ceil(paid), 'PX', math.ceil(paid - now))
 return 0
@@ -56,24 +62,29 @@ class RateLimiter:
         wait: float | None = None
         if time.monotonic() >= self._pause_until:
             try:
-                wait = float(await self._script(keys=[key], args=[60_000 / limit.per_minute]))
+                wait = float(
+                    await self._script(
+                        keys=[key], args=[60_000 / limit.per_minute, limit.ahead(limit.per_minute)]
+                    )
+                )
             except (RedisError, OSError, TimeoutError) as error:
                 self._pause_until = time.monotonic() + PAUSE
                 log.warning("Redis is away, limits apply per process", extra={"error": type(error).__name__})
         if wait is None:
-            wait = self._alone(key, limit.alone or limit.per_minute)
+            per_minute = limit.alone or limit.per_minute
+            wait = self._alone(key, per_minute, limit.ahead(per_minute))
         if wait > 0:
             raise RateLimited(math.ceil(wait / 1000))
 
-    def _alone(self, key: str, per_minute: int) -> float:
+    def _alone(self, key: str, per_minute: int, ahead: float) -> float:
         now = time.monotonic() * 1000
         if key not in self._paid and len(self._paid) >= MOST:
             self._paid = {k: v for k, v in self._paid.items() if v > now}
             if len(self._paid) >= MOST:
                 return 60_000
         paid = max(self._paid.get(key, 0), now) + 60_000 / per_minute
-        if paid - 60_000 > now:
-            return paid - 60_000 - now
+        if paid - ahead > now:
+            return paid - ahead - now
         self._paid[key] = paid
         return 0
 

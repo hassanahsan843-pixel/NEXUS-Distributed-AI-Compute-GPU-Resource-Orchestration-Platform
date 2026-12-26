@@ -11,6 +11,8 @@ from nexus.identity.router import create_key_router
 from nexus.identity.router import create_router as identity_router
 from nexus.identity.service import Identity
 from nexus.identity.tokens import Tokens
+from nexus.job.router import create_router as job_router
+from nexus.job.service import Jobs
 from nexus.organization.router import create_router as organization_router
 from nexus.organization.service import Organizations
 from nexus.platform.config import Settings
@@ -25,6 +27,8 @@ from nexus.platform.http import client_of
 from nexus.platform.logging import log_context
 from nexus.platform.ratelimit import Limit, RateLimiter
 from nexus.platform.uow import UnitOfWork
+from nexus.queue.router import create_router as queue_router
+from nexus.queue.service import Queues
 from nexus.resource.router import create_router as resource_router
 from nexus.resource.service import Hardware, Pools
 
@@ -100,6 +104,8 @@ def install_api(
     api.include_router(create_key_router(identity))
     api.include_router(organization_router(Organizations(own, every)))
     api.include_router(resource_router(Pools(own, every), Hardware(own, every)))
+    api.include_router(queue_router(Queues(own)))
+    api.include_router(job_router(Jobs(own, limiter)))
     app.include_router(api)
 
     generate = app.openapi
