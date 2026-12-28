@@ -7,7 +7,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync -q --locked --no-dev --no-
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync -q --locked --no-dev --no-editable
 
-FROM python:3.13-slim-bookworm@sha256:2250ab58be81eeb3fc8bf1aed26c0cf3f3067a82646d2d769e032613e7432d7f
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017
 ARG VERSION=dev REVISION=unknown
 LABEL org.opencontainers.image.title=nexus-agent org.opencontainers.image.version=$VERSION org.opencontainers.image.revision=$REVISION
 RUN rm -rf /usr/local/lib/python3.13/site-packages/* /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip*
